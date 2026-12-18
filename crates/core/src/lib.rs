@@ -4,6 +4,7 @@
 //! trading timestamps are anchored to `Asia/Shanghai` (`+08:00`).
 
 pub mod broker_xml;
+pub mod chart;
 pub mod config;
 pub mod error;
 pub mod model;
@@ -15,6 +16,7 @@ pub use broker_xml::{
     BrokerConfig, BrokerServer, normalize_front_address, parse_brokers_xml,
     parse_brokers_xml_bytes, parse_brokers_xml_file,
 };
+pub use chart::{ChartPeriod, IntradaySeries, OhlcvBar, TimesharePoint, compute_sma};
 pub use config::{
     APP_DIR_NAME, AppConfig, AppConfigStore, ConfigFormat, LayoutConfig, LocalePreference,
     PlatformKind, ThemePreference, default_app_data_dir, resolve_platform_app_data_dir,

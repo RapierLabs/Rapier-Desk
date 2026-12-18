@@ -924,3 +924,64 @@ fn parses_gb2312_encoded_brokers_xml_bytes() {
         "tcp://101.226.249.90:33205"
     );
 }
+
+
+#[test]
+fn intraday_series_aggregates_ticks_resamples_and_computes_sma() {
+    let mut series = rapier_core::IntradaySeries::new("rb2510", 3450.0, 1.0, 10);
+    let make_tick = |time: &str, price: f64, vol: i32| rapier_core::Tick {
+        instrument_id: "rb2510".to_owned(),
+        trading_day: "20261218".to_owned(),
+        action_day: "20261218".to_owned(),
+        update_time: time.to_owned(),
+        update_millisec: 0,
+        last_price: price,
+        pre_settlement_price: 3450.0,
+        pre_close_price: 3450.0,
+        open_price: 3450.0,
+        highest_price: price,
+        lowest_price: price,
+        bid_price1: price - 1.0,
+        bid_volume1: 10,
+        ask_price1: price + 1.0,
+        ask_volume1: 10,
+        bids: Default::default(),
+        asks: Default::default(),
+        volume: vol,
+        turnover: 0.0,
+        open_interest: 80_000.0,
+        upper_limit_price: 3700.0,
+        lower_limit_price: 3200.0,
+    };
+
+    // Two ticks in same minute 09:00 -> merged in place
+    series.ingest_tick(&make_tick("09:00:05", 3450.0, 100));
+    series.ingest_tick(&make_tick("09:00:30", 3460.0, 120));
+    assert_eq!(series.bars_1m.len(), 1);
+    assert_eq!(series.bars_1m[0].open, 3450.0);
+    assert_eq!(series.bars_1m[0].high, 3460.0);
+    assert_eq!(series.bars_1m[0].close, 3460.0);
+
+    // Subsequent minutes 09:01..09:04 -> 5 total 1m bars -> 1 5m bar
+    for (m, p) in [(1, 3455.0), (2, 3470.0), (3, 3440.0), (4, 3465.0)] {
+        series.ingest_tick(&make_tick(&format!("09:0{m}:10"), p, 120 + m * 10));
+    }
+    assert_eq!(series.bars_1m.len(), 5);
+
+    let bars_5m = series.bars_for_period(rapier_core::ChartPeriod::Min5);
+    assert_eq!(bars_5m.len(), 1);
+    assert_eq!(bars_5m[0].open, 3450.0);
+    assert_eq!(bars_5m[0].high, 3470.0);
+    assert_eq!(bars_5m[0].low, 3440.0);
+    assert_eq!(bars_5m[0].close, 3465.0);
+
+    let sma3 = rapier_core::compute_sma(&series.bars_1m, 3);
+    assert_eq!(sma3.len(), 5);
+    assert!(sma3[0].is_none() && sma3[1].is_none());
+    assert!((sma3[2].unwrap() - (3460.0 + 3455.0 + 3470.0) / 3.0).abs() < 1e-9);
+
+    let sample = rapier_core::IntradaySeries::seed_intraday_sample("rb2510", 3452.0, 3450.0, 1.0, 10);
+    assert_eq!(sample.bars_1m.len(), 210);
+    assert_eq!(sample.timeshare.len(), 210);
+    assert_eq!(sample.bars_for_period(rapier_core::ChartPeriod::Min5).len(), 42);
+}
