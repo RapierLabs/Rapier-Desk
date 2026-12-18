@@ -816,9 +816,16 @@ pub fn run(
             Theme::set_preference(config.theme_mode);
             KitTheme::change(Theme::kit_mode(config.theme_mode), None, cx);
 
+            cx.on_window_closed(|cx, _window_id| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
             let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
             let cmd_tx_win = cmd_tx.clone();
-            gpui_kit::open_window(
+            let open_task = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -837,9 +844,15 @@ pub fn run(
                         )
                     })
                 },
-            )
-            .detach_and_log_err(cx);
-            cx.activate(true);
+            );
+            cx.spawn(async move |cx| {
+                if let Err(err) = open_task.await {
+                    tracing::error!(error = %err, "Failed to open main GPUI window");
+                    return;
+                }
+                cx.update(|cx| cx.activate(true));
+            })
+            .detach();
         });
 }
 
