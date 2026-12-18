@@ -29,4 +29,6 @@ rustc-ice-*.txt
 
 # CTP runtime flow files & sensitive user configs
 *.con
+broker.xml
 brokers.xml
+/assets/broker.xml

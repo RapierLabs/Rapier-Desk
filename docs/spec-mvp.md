@@ -17,7 +17,8 @@
 ## 3. Functional Modules (MVP)
 
 ### 3.1 Broker Configuration & Authentication
-- Parse user-supplied `brokers.xml` (compatible with Q7 schema) using `quick-xml` to populate `BrokerID`, trade front addresses, and market data front addresses.
+- Parse user-supplied `brokers.xml` (compatible with Q7 schema, UTF-8 / GB2312 / GB18030) using `quick-xml` to populate `BrokerID`, trade front addresses, and market data front addresses.
+- **TODO (Cloud Broker Config Service)**: Replace temporary local `assets/broker.xml` with a self-hosted Rapier Lab cloud service that generates, signs, and pushes `broker.xml` updates automatically to clients.
 - **Login Flow**:
   1. Connect to CTP Trade & MD fronts.
   2. Look-through authentication (`ReqAuthenticate`) using user-provided `AppID` and `AuthCode`.

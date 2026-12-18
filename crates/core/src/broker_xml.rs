@@ -218,10 +218,27 @@ pub fn parse_brokers_xml(xml: &str) -> Result<Vec<BrokerConfig>, CoreError> {
     Ok(brokers)
 }
 
-/// Read and parse a UTF-8 `brokers.xml` file from disk.
+/// Decode raw XML bytes to UTF-8, supporting UTF-8 (with optional BOM) as well as
+/// GB2312 / GBK / GB18030 files commonly distributed by Chinese futures brokers (Q7 schema).
+pub fn parse_brokers_xml_bytes(raw: &[u8]) -> Result<Vec<BrokerConfig>, CoreError> {
+    let bytes = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+    let header_len = bytes.len().min(256);
+    let header_ascii = String::from_utf8_lossy(&bytes[..header_len]).to_ascii_lowercase();
+    let declared_gb = header_ascii.contains("encoding=\"gb")
+        || header_ascii.contains("encoding='gb");
+
+    if !declared_gb && let Ok(utf8) = std::str::from_utf8(bytes) {
+        return parse_brokers_xml(utf8);
+    }
+
+    let (decoded, _, _) = encoding_rs::GB18030.decode(bytes);
+    parse_brokers_xml(decoded.as_ref())
+}
+
+/// Read and parse a `brokers.xml` file from disk (UTF-8 or GB2312/GBK/GB18030).
 pub fn parse_brokers_xml_file(path: &Path) -> Result<Vec<BrokerConfig>, CoreError> {
-    let contents = fs::read_to_string(path)?;
-    parse_brokers_xml(&contents)
+    let raw = fs::read(path)?;
+    parse_brokers_xml_bytes(&raw)
 }
 
 fn local_tag_lower(e: &BytesStart<'_>) -> String {

@@ -833,3 +833,31 @@ fn config_store_roundtrip_toml_and_json() {
     let loaded_json = AppConfigStore::load_from_path(&json_path).unwrap();
     assert_eq!(loaded_json, cfg);
 }
+
+
+#[test]
+fn parses_gb2312_encoded_brokers_xml_bytes() {
+    let xml_utf8 = r#"<?xml version="1.0" encoding="GB2312" ?>
+<root>
+    <broker BrokerID="0052" BrokerName="A安粮期货" BrokerEName="alqh">
+        <Servers>
+            <Server>
+                <Name>次席</Name>
+                <Trading><item>101.226.249.90:33205</item></Trading>
+                <MarketData><item>101.226.249.90:33213</item></MarketData>
+            </Server>
+        </Servers>
+    </broker>
+</root>"#;
+    let (gb_bytes, _, _) = encoding_rs::GB18030.encode(xml_utf8);
+    let parsed = rapier_core::parse_brokers_xml_bytes(&gb_bytes).expect("GB2312 XML must parse");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].broker_id, "0052");
+    assert_eq!(parsed[0].broker_name, "A安粮期货");
+    assert_eq!(parsed[0].broker_ename.as_deref(), Some("alqh"));
+    assert_eq!(parsed[0].servers[0].name, "次席");
+    assert_eq!(
+        parsed[0].servers[0].trading_fronts[0],
+        "tcp://101.226.249.90:33205"
+    );
+}

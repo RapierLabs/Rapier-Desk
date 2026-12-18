@@ -12,7 +12,8 @@ pub mod time;
 pub mod types;
 
 pub use broker_xml::{
-    BrokerConfig, BrokerServer, normalize_front_address, parse_brokers_xml, parse_brokers_xml_file,
+    BrokerConfig, BrokerServer, normalize_front_address, parse_brokers_xml,
+    parse_brokers_xml_bytes, parse_brokers_xml_file,
 };
 pub use config::{
     APP_DIR_NAME, AppConfig, AppConfigStore, ConfigFormat, LayoutConfig, PlatformKind,
