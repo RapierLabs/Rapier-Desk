@@ -13,13 +13,24 @@ fn main() {
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
 
     let mut build = cc::Build::new();
-    build
-        .cpp(true)
-        .file("cpp/shim.cpp")
-        .include("cpp")
-        .flag_if_supported("-Wno-unused-parameter");
+    build.cpp(true).file("cpp/shim.cpp").include("cpp");
+
+    if target_env == "msvc" {
+        build
+            .flag("/std:c++17")
+            .flag("/EHsc")
+            .flag("/W3")
+            .define("_CRT_SECURE_NO_WARNINGS", None);
+    } else {
+        build
+            .flag_if_supported("-std=c++17")
+            .flag_if_supported("-Wall")
+            .flag_if_supported("-Wextra")
+            .flag_if_supported("-Wno-unused-parameter");
+    }
 
     match (target_os.as_str(), target_arch.as_str()) {
         ("macos", "aarch64") | ("macos", "x86_64") => {
@@ -33,10 +44,7 @@ fn main() {
                 vendor_dir.display()
             );
 
-            build
-                .flag_if_supported("-std=c++17")
-                .include(&trader_headers)
-                .include(&md_headers);
+            build.include(&trader_headers).include(&md_headers);
 
             println!("cargo:rustc-link-search=framework={}", vendor_dir.display());
             println!("cargo:rustc-link-lib=framework=thosttraderapi_se");
@@ -51,7 +59,7 @@ fn main() {
                 vendor_dir.display()
             );
 
-            build.flag_if_supported("-std=c++17").include(&vendor_dir);
+            build.include(&vendor_dir);
 
             println!("cargo:rustc-link-search=native={}", vendor_dir.display());
             println!("cargo:rustc-link-lib=dylib:+verbatim=thosttraderapi_se.so");
