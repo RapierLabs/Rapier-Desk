@@ -9,6 +9,8 @@ pub fn render_depth_panel(
     _window: &mut Window,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
+    let theme = Theme::current();
+    let row_hover = theme.bg_row_hover;
     let quote = app.selected_quote();
 
     let header = div()
@@ -17,21 +19,21 @@ pub fn render_depth_panel(
         .justify_between()
         .h(px(24.0))
         .px(px(10.0))
-        .bg(Theme::bg_header())
+        .bg(theme.bg_header)
         .border_b_1()
-        .border_color(Theme::border())
+        .border_color(theme.border)
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .child("5-LEVEL DEPTH 五档盘口"),
         )
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
-                .text_color(Theme::accent_cyan())
+                .text_color(theme.accent_cyan)
                 .child(
                     quote
                         .map(|q| format!("{} · {}", q.instrument_id, q.exchange.as_code()))
@@ -44,16 +46,16 @@ pub fn render_depth_panel(
             .flex()
             .flex_col()
             .w_full()
-            .bg(Theme::bg_panel())
+            .bg(theme.bg_panel)
             .border_1()
-            .border_color(Theme::border())
+            .border_color(theme.border)
             .rounded(px(4.0))
             .child(header)
             .child(
                 div()
                     .p(px(12.0))
                     .text_xs()
-                    .text_color(Theme::text_muted())
+                    .text_color(theme.text_muted)
                     .child("Select a contract to inspect 5-level depth"),
             )
             .into_any_element();
@@ -84,7 +86,7 @@ pub fn render_depth_panel(
                 .h(px(18.0))
                 .px(px(10.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(Theme::bg_row_hover()))
+                .hover(move |s| s.bg(row_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.ticket_pricing = TicketPricingMode::Limit;
                     this.ticket_limit_price = Some(price);
@@ -94,7 +96,7 @@ pub fn render_depth_panel(
                     div()
                         .w(px(42.0))
                         .text_xs()
-                        .text_color(Theme::text_muted())
+                        .text_color(theme.text_muted)
                         .child(format!("Ask {}", lvl + 1)),
                 )
                 .child(
@@ -102,7 +104,7 @@ pub fn render_depth_panel(
                         .w(px(76.0))
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Theme::down_green())
+                        .text_color(theme.down_green)
                         .child(format_price(price, tick)),
                 )
                 .child(
@@ -117,7 +119,7 @@ pub fn render_depth_panel(
                                 .h(px(10.0))
                                 .w(px(bar_w))
                                 .rounded(px(2.0))
-                                .bg(Theme::down_green_bg()),
+                                .bg(theme.depth_ask_bar),
                         )
                         .child(
                             div()
@@ -125,7 +127,7 @@ pub fn render_depth_panel(
                                 .flex()
                                 .justify_end()
                                 .text_xs()
-                                .text_color(Theme::text_secondary())
+                                .text_color(theme.text_secondary)
                                 .child(vol.to_string()),
                         ),
                 ),
@@ -133,15 +135,16 @@ pub fn render_depth_panel(
     }
 
     let spread = (q.ask_price(0) - q.bid_price(0)).max(0.0);
+    let last_color = theme.price_color(q.change);
     let mid_strip = div()
         .flex()
         .items_center()
         .justify_between()
         .h(px(23.0))
         .px(px(10.0))
-        .bg(Theme::bg_panel_alt())
+        .bg(theme.bg_panel_alt)
         .border_y_1()
-        .border_color(Theme::border())
+        .border_color(theme.border)
         .child(
             div()
                 .flex()
@@ -151,20 +154,20 @@ pub fn render_depth_panel(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(Theme::price_color(q.change))
+                        .text_color(last_color)
                         .child(format_price(q.last_price(), q.price_tick)),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(Theme::price_color(q.change))
+                        .text_color(last_color)
                         .child(format!("{:+.2}%", q.change_pct)),
                 ),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(Theme::text_muted())
+                .text_color(theme.text_muted)
                 .child(format!("Spread {}", format_price(spread, q.price_tick))),
         );
 
@@ -183,7 +186,7 @@ pub fn render_depth_panel(
                 .h(px(18.0))
                 .px(px(10.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(Theme::bg_row_hover()))
+                .hover(move |s| s.bg(row_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.ticket_pricing = TicketPricingMode::Limit;
                     this.ticket_limit_price = Some(price);
@@ -193,7 +196,7 @@ pub fn render_depth_panel(
                     div()
                         .w(px(42.0))
                         .text_xs()
-                        .text_color(Theme::text_muted())
+                        .text_color(theme.text_muted)
                         .child(format!("Bid {}", lvl + 1)),
                 )
                 .child(
@@ -201,7 +204,7 @@ pub fn render_depth_panel(
                         .w(px(76.0))
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Theme::up_red())
+                        .text_color(theme.up_red)
                         .child(format_price(price, tick)),
                 )
                 .child(
@@ -216,7 +219,7 @@ pub fn render_depth_panel(
                                 .h(px(10.0))
                                 .w(px(bar_w))
                                 .rounded(px(2.0))
-                                .bg(Theme::up_red_bg()),
+                                .bg(theme.depth_bid_bar),
                         )
                         .child(
                             div()
@@ -224,7 +227,7 @@ pub fn render_depth_panel(
                                 .flex()
                                 .justify_end()
                                 .text_xs()
-                                .text_color(Theme::text_secondary())
+                                .text_color(theme.text_secondary)
                                 .child(vol.to_string()),
                         ),
                 ),
@@ -235,9 +238,9 @@ pub fn render_depth_panel(
         .flex()
         .flex_col()
         .w_full()
-        .bg(Theme::bg_panel())
+        .bg(theme.bg_panel)
         .border_1()
-        .border_color(Theme::border())
+        .border_color(theme.border)
         .rounded(px(4.0))
         .overflow_hidden()
         .child(header)

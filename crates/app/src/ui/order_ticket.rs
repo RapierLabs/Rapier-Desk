@@ -4,7 +4,7 @@ use rapier_core::{AutoOffsetPriority, Direction, resolve_order_price, round_to_t
 use crate::engine::types::{
     OffsetMode, TicketPricingMode, auto_priority_label, format_price,
 };
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, ThemePalette};
 use crate::ui::{PendingConfirmAction, RapierDeskApp};
 
 const PRICING_MODES: &[TicketPricingMode] = &[
@@ -27,6 +27,7 @@ pub fn render_order_ticket(
     _window: &mut Window,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
+    let theme = Theme::current();
     let quote = app.selected_quote();
     let is_shfe_ine = quote
         .map(|q| q.exchange.requires_today_yesterday_offset())
@@ -59,9 +60,9 @@ pub fn render_order_ticket(
         .justify_between()
         .h(px(24.0))
         .px(px(10.0))
-        .bg(Theme::bg_header())
+        .bg(theme.bg_header)
         .border_b_1()
-        .border_color(Theme::border())
+        .border_color(theme.border)
         .child(
             div()
                 .flex()
@@ -71,7 +72,7 @@ pub fn render_order_ticket(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Theme::text_secondary())
+                        .text_color(theme.text_secondary)
                         .child("ORDER TICKET 下单板"),
                 )
                 .when(is_shfe_ine, |el| {
@@ -80,10 +81,10 @@ pub fn render_order_ticket(
                             .px(px(5.0))
                             .py(px(1.0))
                             .rounded(px(3.0))
-                            .bg(Theme::accent_amber_bg())
+                            .bg(theme.accent_amber_bg)
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(Theme::accent_amber())
+                            .text_color(theme.accent_amber)
                             .child("TD/YD"),
                     )
                 }),
@@ -91,7 +92,7 @@ pub fn render_order_ticket(
         .child(
             div()
                 .text_xs()
-                .text_color(Theme::text_muted())
+                .text_color(theme.text_muted)
                 .child(
                     quote
                         .map(|q| {
@@ -108,6 +109,16 @@ pub fn render_order_ticket(
 
     // Direction Toggle: Buy (Red) / Sell (Green)
     let is_buy = app.ticket_direction == Direction::Buy;
+    let buy_hover = if is_buy {
+        theme.up_red_hover
+    } else {
+        theme.bg_row_hover
+    };
+    let sell_hover = if !is_buy {
+        theme.down_green_hover
+    } else {
+        theme.bg_row_hover
+    };
     let dir_row = div()
         .flex()
         .gap(px(6.0))
@@ -124,21 +135,22 @@ pub fn render_order_ticket(
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
                 .bg(if is_buy {
-                    Theme::up_red_solid()
+                    theme.up_red_solid
                 } else {
-                    Theme::bg_input()
+                    theme.bg_input
                 })
                 .border_1()
                 .border_color(if is_buy {
-                    Theme::up_red()
+                    theme.up_red
                 } else {
-                    Theme::border()
+                    theme.border
                 })
                 .text_color(if is_buy {
-                    Theme::text_primary()
+                    theme.text_on_solid
                 } else {
-                    Theme::up_red()
+                    theme.up_red
                 })
+                .hover(move |s| s.bg(buy_hover))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.ticket_direction = Direction::Buy;
                     cx.notify();
@@ -158,21 +170,22 @@ pub fn render_order_ticket(
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
                 .bg(if !is_buy {
-                    Theme::down_green_solid()
+                    theme.down_green_solid
                 } else {
-                    Theme::bg_input()
+                    theme.bg_input
                 })
                 .border_1()
                 .border_color(if !is_buy {
-                    Theme::down_green()
+                    theme.down_green
                 } else {
-                    Theme::border()
+                    theme.border
                 })
                 .text_color(if !is_buy {
-                    Theme::text_primary()
+                    theme.text_on_solid
                 } else {
-                    Theme::down_green()
+                    theme.down_green
                 })
+                .hover(move |s| s.bg(sell_hover))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.ticket_direction = Direction::Sell;
                     cx.notify();
@@ -184,6 +197,11 @@ pub fn render_order_ticket(
     let mut offset_row = div().flex().gap(px(3.0));
     for &mode in OFFSET_MODES {
         let active = app.ticket_offset == mode;
+        let hover_bg = if active {
+            theme.accent_cyan_bg
+        } else {
+            theme.bg_row_hover
+        };
         offset_row = offset_row.child(
             div()
                 .id(SharedString::from(format!("offset-{}", mode.label())))
@@ -201,21 +219,22 @@ pub fn render_order_ticket(
                     FontWeight::NORMAL
                 })
                 .bg(if active {
-                    Theme::accent_cyan_bg()
+                    theme.accent_cyan_bg
                 } else {
-                    Theme::bg_input()
+                    theme.bg_input
                 })
                 .border_1()
                 .border_color(if active {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::border()
+                    theme.border
                 })
                 .text_color(if active {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::text_secondary()
+                    theme.text_secondary
                 })
+                .hover(move |s| s.bg(hover_bg))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.ticket_offset = mode;
                     cx.notify();
@@ -225,6 +244,7 @@ pub fn render_order_ticket(
     }
 
     // SHFE/INE Auto-close priority toggle
+    let row_hover = theme.bg_row_hover;
     let priority_row = div()
         .flex()
         .items_center()
@@ -232,7 +252,7 @@ pub fn render_order_ticket(
         .text_xs()
         .child(
             div()
-                .text_color(Theme::text_muted())
+                .text_color(theme.text_muted)
                 .child("SHFE/INE Auto Priority"),
         )
         .child(
@@ -242,10 +262,11 @@ pub fn render_order_ticket(
                 .py(px(2.0))
                 .rounded(px(3.0))
                 .cursor_pointer()
-                .bg(Theme::bg_input())
+                .bg(theme.bg_input)
                 .border_1()
-                .border_color(Theme::border_strong())
-                .text_color(Theme::accent_amber())
+                .border_color(theme.border_strong)
+                .text_color(theme.accent_amber)
+                .hover(move |s| s.bg(row_hover))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.config.auto_offset_priority = match this.config.auto_offset_priority {
                         AutoOffsetPriority::CloseYesterdayFirst => {
@@ -265,6 +286,11 @@ pub fn render_order_ticket(
     let mut pricing_row = div().flex().gap(px(3.0));
     for &mode in PRICING_MODES {
         let active = app.ticket_pricing == mode;
+        let hover_bg = if active {
+            theme.accent_cyan_bg
+        } else {
+            theme.bg_row_hover
+        };
         pricing_row = pricing_row.child(
             div()
                 .id(SharedString::from(format!("pricing-{}", mode.label())))
@@ -277,21 +303,22 @@ pub fn render_order_ticket(
                 .cursor_pointer()
                 .text_xs()
                 .bg(if active {
-                    Theme::accent_cyan_bg()
+                    theme.accent_cyan_bg
                 } else {
-                    Theme::bg_input()
+                    theme.bg_input
                 })
                 .border_1()
                 .border_color(if active {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::border()
+                    theme.border
                 })
                 .text_color(if active {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::text_secondary()
+                    theme.text_secondary
                 })
+                .hover(move |s| s.bg(hover_bg))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.ticket_pricing = mode;
                     if mode == TicketPricingMode::Limit
@@ -320,7 +347,7 @@ pub fn render_order_ticket(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(Theme::text_muted())
+                        .text_color(theme.text_muted)
                         .child("Price"),
                 )
                 .child(
@@ -333,11 +360,12 @@ pub fn render_order_ticket(
                         .justify_center()
                         .rounded(px(3.0))
                         .cursor_pointer()
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
+                        .hover(move |s| s.bg(row_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(q) = this.selected_quote().cloned() {
                                 let base = this.ticket_limit_price.unwrap_or(q.last_price());
@@ -359,12 +387,12 @@ pub fn render_order_ticket(
                         .items_center()
                         .justify_center()
                         .rounded(px(3.0))
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border_strong())
+                        .border_color(theme.border_strong)
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
                         .child(preview_price),
                 )
                 .child(
@@ -377,11 +405,12 @@ pub fn render_order_ticket(
                         .justify_center()
                         .rounded(px(3.0))
                         .cursor_pointer()
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
+                        .hover(move |s| s.bg(row_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(q) = this.selected_quote().cloned() {
                                 let base = this.ticket_limit_price.unwrap_or(q.last_price());
@@ -404,7 +433,7 @@ pub fn render_order_ticket(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(Theme::text_muted())
+                        .text_color(theme.text_muted)
                         .child("Slip"),
                 )
                 .child(
@@ -417,11 +446,12 @@ pub fn render_order_ticket(
                         .justify_center()
                         .rounded(px(3.0))
                         .cursor_pointer()
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
+                        .hover(move |s| s.bg(row_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.ticket_slippage_ticks = (this.ticket_slippage_ticks - 1).max(-20);
                             cx.notify();
@@ -436,11 +466,11 @@ pub fn render_order_ticket(
                         .items_center()
                         .justify_center()
                         .rounded(px(3.0))
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::accent_cyan())
+                        .text_color(theme.accent_cyan)
                         .child(format!("{:+}t", app.ticket_slippage_ticks)),
                 )
                 .child(
@@ -453,11 +483,12 @@ pub fn render_order_ticket(
                         .justify_center()
                         .rounded(px(3.0))
                         .cursor_pointer()
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
+                        .hover(move |s| s.bg(row_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.ticket_slippage_ticks = (this.ticket_slippage_ticks + 1).min(20);
                             cx.notify();
@@ -467,6 +498,7 @@ pub fn render_order_ticket(
         );
 
     // Volume Row + Presets + Max-Volume Guardrail
+    let accent_cyan = theme.accent_cyan;
     let vol_row = div()
         .flex()
         .items_center()
@@ -480,7 +512,7 @@ pub fn render_order_ticket(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(Theme::text_muted())
+                        .text_color(theme.text_muted)
                         .child("Lots"),
                 )
                 .child(
@@ -493,11 +525,12 @@ pub fn render_order_ticket(
                         .justify_center()
                         .rounded(px(3.0))
                         .cursor_pointer()
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
+                        .hover(move |s| s.bg(row_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.ticket_volume = (this.ticket_volume - 1).max(1);
                             cx.notify();
@@ -512,16 +545,16 @@ pub fn render_order_ticket(
                         .items_center()
                         .justify_center()
                         .rounded(px(3.0))
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
                         .border_color(if app.ticket_volume > app.config.max_order_volume {
-                            Theme::up_red()
+                            theme.up_red
                         } else {
-                            Theme::border_strong()
+                            theme.border_strong
                         })
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
                         .child(app.ticket_volume.to_string()),
                 )
                 .child(
@@ -534,11 +567,12 @@ pub fn render_order_ticket(
                         .justify_center()
                         .rounded(px(3.0))
                         .cursor_pointer()
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::text_primary())
+                        .text_color(theme.text_primary)
+                        .hover(move |s| s.bg(row_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.ticket_volume = (this.ticket_volume + 1).min(999);
                             cx.notify();
@@ -561,12 +595,12 @@ pub fn render_order_ticket(
                         .justify_center()
                         .rounded(px(3.0))
                         .cursor_pointer()
-                        .bg(Theme::bg_input())
+                        .bg(theme.bg_input)
                         .border_1()
-                        .border_color(Theme::border())
+                        .border_color(theme.border)
                         .text_xs()
-                        .text_color(Theme::text_secondary())
-                        .hover(|s| s.border_color(Theme::accent_cyan()))
+                        .text_color(theme.text_secondary)
+                        .hover(move |s| s.border_color(accent_cyan).bg(row_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.ticket_volume = preset;
                             cx.notify();
@@ -577,7 +611,7 @@ pub fn render_order_ticket(
                     div()
                         .ml(px(2.0))
                         .text_xs()
-                        .text_color(Theme::text_muted())
+                        .text_color(theme.text_muted)
                         .child(format!("Max {}", app.config.max_order_volume)),
                 ),
         );
@@ -595,6 +629,13 @@ pub fn render_order_ticket(
         )
     };
 
+    let submit_hover = if is_pending {
+        theme.accent_amber_bg
+    } else if is_buy {
+        theme.up_red_hover
+    } else {
+        theme.down_green_hover
+    };
     let submit_btn = div()
         .id("ticket-submit-order")
         .w_full()
@@ -607,25 +648,26 @@ pub fn render_order_ticket(
         .text_sm()
         .font_weight(FontWeight::BOLD)
         .bg(if is_pending {
-            Theme::accent_amber_bg()
+            theme.accent_amber_bg
         } else if is_buy {
-            Theme::up_red_solid()
+            theme.up_red_solid
         } else {
-            Theme::down_green_solid()
+            theme.down_green_solid
         })
         .border_1()
         .border_color(if is_pending {
-            Theme::accent_amber()
+            theme.accent_amber
         } else if is_buy {
-            Theme::up_red()
+            theme.up_red
         } else {
-            Theme::down_green()
+            theme.down_green
         })
         .text_color(if is_pending {
-            Theme::accent_amber()
+            theme.accent_amber
         } else {
-            Theme::text_primary()
+            theme.text_on_solid
         })
+        .hover(move |s| s.bg(submit_hover))
         .on_click(cx.listener(|this, _, _, cx| {
             this.submit_current_ticket();
             cx.notify();
@@ -639,8 +681,9 @@ pub fn render_order_ticket(
         .child(quick_btn(
             "qa-cancel-contract",
             "Cancel Contract",
-            Theme::bg_input(),
-            Theme::text_secondary(),
+            theme.bg_input,
+            theme.text_secondary,
+            &theme,
             cx.listener(|this, _, _, cx| {
                 this.trigger_quick_action(PendingConfirmAction::CancelByContract(
                     this.selected_instrument.clone(),
@@ -651,8 +694,9 @@ pub fn render_order_ticket(
         .child(quick_btn(
             "qa-cancel-all",
             "Cancel All 全撤",
-            Theme::bg_input(),
-            Theme::accent_amber(),
+            theme.bg_input,
+            theme.accent_amber,
+            &theme,
             cx.listener(|this, _, _, cx| {
                 this.trigger_quick_action(PendingConfirmAction::CancelAll);
                 cx.notify();
@@ -665,8 +709,9 @@ pub fn render_order_ticket(
         .child(quick_btn(
             "qa-reverse",
             "Reverse 反手",
-            Theme::bg_input(),
-            Theme::accent_cyan(),
+            theme.bg_input,
+            theme.accent_cyan,
+            &theme,
             cx.listener(|this, _, _, cx| {
                 this.trigger_reverse_selected();
                 cx.notify();
@@ -675,8 +720,9 @@ pub fn render_order_ticket(
         .child(quick_btn(
             "qa-close-all",
             "Close All 全平",
-            Theme::up_red_bg(),
-            Theme::up_red(),
+            theme.up_red_bg,
+            theme.up_red,
+            &theme,
             cx.listener(|this, _, _, cx| {
                 this.trigger_quick_action(PendingConfirmAction::CloseAll);
                 cx.notify();
@@ -690,7 +736,7 @@ pub fn render_order_ticket(
         .text_xs()
         .child(
             div()
-                .text_color(Theme::text_muted())
+                .text_color(theme.text_muted)
                 .child("Double-Confirm Guard"),
         )
         .child(
@@ -701,20 +747,20 @@ pub fn render_order_ticket(
                 .rounded(px(3.0))
                 .cursor_pointer()
                 .bg(if app.config.confirm_quick_actions {
-                    Theme::accent_cyan_bg()
+                    theme.accent_cyan_bg
                 } else {
-                    Theme::bg_input()
+                    theme.bg_input
                 })
                 .border_1()
                 .border_color(if app.config.confirm_quick_actions {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::border()
+                    theme.border
                 })
                 .text_color(if app.config.confirm_quick_actions {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::text_muted()
+                    theme.text_muted
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.config.confirm_quick_actions = !this.config.confirm_quick_actions;
@@ -729,6 +775,7 @@ pub fn render_order_ticket(
         );
 
     // Inline confirmation bar when Double-Confirm is triggered
+    let confirm_yes_hover = theme.up_red_hover;
     let confirm_bar = app.pending_confirm.as_ref().map(|action| {
         div()
             .flex()
@@ -736,14 +783,14 @@ pub fn render_order_ticket(
             .justify_between()
             .p(px(6.0))
             .rounded(px(4.0))
-            .bg(Theme::accent_amber_bg())
+            .bg(theme.accent_amber_bg)
             .border_1()
-            .border_color(Theme::accent_amber())
+            .border_color(theme.accent_amber)
             .child(
                 div()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(Theme::accent_amber())
+                    .text_color(theme.accent_amber)
                     .child(format!("Confirm: {}?", action.label())),
             )
             .child(
@@ -757,10 +804,11 @@ pub fn render_order_ticket(
                             .py(px(2.0))
                             .rounded(px(3.0))
                             .cursor_pointer()
-                            .bg(Theme::up_red_solid())
+                            .bg(theme.up_red_solid)
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(Theme::text_primary())
+                            .text_color(theme.text_on_solid)
+                            .hover(move |s| s.bg(confirm_yes_hover))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.execute_pending_confirm();
                                 cx.notify();
@@ -774,11 +822,12 @@ pub fn render_order_ticket(
                             .py(px(2.0))
                             .rounded(px(3.0))
                             .cursor_pointer()
-                            .bg(Theme::bg_input())
+                            .bg(theme.bg_input)
                             .border_1()
-                            .border_color(Theme::border())
+                            .border_color(theme.border)
                             .text_xs()
-                            .text_color(Theme::text_secondary())
+                            .text_color(theme.text_secondary)
+                            .hover(move |s| s.bg(row_hover))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.pending_confirm = None;
                                 cx.notify();
@@ -793,9 +842,9 @@ pub fn render_order_ticket(
         .flex_col()
         .flex_1()
         .w_full()
-        .bg(Theme::bg_panel())
+        .bg(theme.bg_panel)
         .border_1()
-        .border_color(Theme::border())
+        .border_color(theme.border)
         .rounded(px(4.0))
         .overflow_hidden()
         .child(header)
@@ -812,7 +861,7 @@ pub fn render_order_ticket(
                 .child(price_and_slippage_row)
                 .child(vol_row)
                 .child(submit_btn)
-                .child(div().h(px(1.0)).w_full().bg(Theme::border()))
+                .child(div().h(px(1.0)).w_full().bg(theme.border))
                 .child(quick_actions_row1)
                 .child(quick_actions_row2)
                 .child(confirm_toggle)
@@ -826,8 +875,10 @@ fn quick_btn(
     label: &'static str,
     bg: gpui::Rgba,
     text_color: gpui::Rgba,
+    theme: &ThemePalette,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    let hover_border = theme.accent_cyan;
     div()
         .id(id)
         .flex_1()
@@ -839,8 +890,8 @@ fn quick_btn(
         .cursor_pointer()
         .bg(bg)
         .border_1()
-        .border_color(Theme::border_strong())
-        .hover(|s| s.border_color(Theme::accent_cyan()))
+        .border_color(theme.border_strong)
+        .hover(move |s| s.border_color(hover_border))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(text_color)

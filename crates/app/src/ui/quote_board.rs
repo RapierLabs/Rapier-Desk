@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::engine::types::{QuoteRow, TickFlash, format_price};
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, ThemePalette};
 use crate::ui::{ExchangeFilter, RapierDeskApp};
 
 const EXCHANGES: &[(ExchangeFilter, &str)] = &[
@@ -23,6 +23,7 @@ pub fn render_quote_board(
     _window: &mut Window,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
+    let theme = Theme::current();
     let filtered_indices = app.filtered_quote_indices();
     let row_count = filtered_indices.len();
 
@@ -33,22 +34,27 @@ pub fn render_quote_board(
         .justify_between()
         .h(px(30.0))
         .px(px(8.0))
-        .bg(Theme::bg_header())
+        .bg(theme.bg_header)
         .border_b_1()
-        .border_color(Theme::border());
+        .border_color(theme.border);
 
     let mut pills = div().flex().items_center().gap(px(4.0));
     pills = pills.child(
         div()
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(Theme::text_secondary())
+            .text_color(theme.text_secondary)
             .mr(px(6.0))
             .child("QUOTES 行情"),
     );
 
     for &(filter, label) in EXCHANGES {
         let active = app.exchange_filter == filter;
+        let hover_bg = if active {
+            theme.accent_cyan_bg
+        } else {
+            theme.bg_row_hover
+        };
         pills = pills.child(
             div()
                 .id(SharedString::from(format!("ex-filter-{label}")))
@@ -63,21 +69,22 @@ pub fn render_quote_board(
                     FontWeight::NORMAL
                 })
                 .bg(if active {
-                    Theme::accent_cyan_bg()
+                    theme.accent_cyan_bg
                 } else {
-                    Theme::bg_panel()
+                    theme.bg_panel
                 })
                 .border_1()
                 .border_color(if active {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::border()
+                    theme.border
                 })
                 .text_color(if active {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::text_secondary()
+                    theme.text_secondary
                 })
+                .hover(move |s| s.bg(hover_bg))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.exchange_filter = filter;
                     cx.notify();
@@ -89,7 +96,7 @@ pub fn render_quote_board(
     filter_bar = filter_bar.child(pills).child(
         div()
             .text_xs()
-            .text_color(Theme::text_muted())
+            .text_color(theme.text_muted)
             .child(format!("{row_count} contracts")),
     );
 
@@ -99,12 +106,12 @@ pub fn render_quote_board(
         .items_center()
         .h(px(24.0))
         .px(px(8.0))
-        .bg(Theme::bg_panel_alt())
+        .bg(theme.bg_panel_alt)
         .border_b_1()
-        .border_color(Theme::border())
+        .border_color(theme.border)
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(Theme::text_muted())
+        .text_color(theme.text_muted)
         .child(col_cell("Contract", 74.0, false))
         .child(col_cell("Name", 126.0, false))
         .child(col_cell("Exch", 50.0, false))
@@ -124,6 +131,7 @@ pub fn render_quote_board(
         "quote-board-virtual-list",
         row_count,
         cx.processor(move |this, range: Range<usize>, _window, cx| {
+            let row_theme = Theme::current();
             let indices = this.filtered_quote_indices();
             let mut items = Vec::with_capacity(range.len());
             for list_idx in range {
@@ -131,7 +139,7 @@ pub fn render_quote_board(
                     && let Some(q) = this.snapshot.quotes.get(quote_idx)
                 {
                     let is_selected = this.selected_instrument == q.instrument_id;
-                    items.push(render_quote_row(q, list_idx, is_selected, cx));
+                    items.push(render_quote_row(q, list_idx, is_selected, &row_theme, cx));
                 }
             }
             items
@@ -145,9 +153,9 @@ pub fn render_quote_board(
         .flex_col()
         .flex_1()
         .h_full()
-        .bg(Theme::bg_panel())
+        .bg(theme.bg_panel)
         .border_1()
-        .border_color(Theme::border())
+        .border_color(theme.border)
         .rounded(px(4.0))
         .overflow_hidden()
         .child(filter_bar)
@@ -168,21 +176,23 @@ fn render_quote_row(
     q: &QuoteRow,
     row_idx: usize,
     is_selected: bool,
+    theme: &ThemePalette,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
     let inst_id = q.instrument_id.clone();
-    let price_color = Theme::price_color(q.change);
+    let price_color = theme.price_color(q.change);
     let bg = if is_selected {
-        Theme::bg_row_selected()
+        theme.bg_row_selected
     } else if q.flash == TickFlash::Up {
-        Theme::up_red_bg()
+        theme.up_red_bg
     } else if q.flash == TickFlash::Down {
-        Theme::down_green_bg()
+        theme.down_green_bg
     } else if row_idx.is_multiple_of(2) {
-        Theme::bg_panel()
+        theme.bg_panel
     } else {
-        Theme::bg_panel_alt()
+        theme.bg_panel_alt
     };
+    let row_hover = theme.bg_row_hover;
 
     let chg_str = if q.change > 1e-9 {
         format!("+{}", format_price(q.change, q.price_tick))
@@ -211,11 +221,11 @@ fn render_quote_row(
         .bg(bg)
         .border_b_1()
         .border_color(if is_selected {
-            Theme::accent_cyan()
+            theme.accent_cyan
         } else {
-            Theme::border()
+            theme.border
         })
-        .hover(|s| s.bg(Theme::bg_row_hover()))
+        .hover(move |s| s.bg(row_hover))
         .cursor_pointer()
         .text_xs()
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -227,16 +237,16 @@ fn render_quote_row(
                 .w(px(74.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if is_selected {
-                    Theme::accent_cyan()
+                    theme.accent_cyan
                 } else {
-                    Theme::text_primary()
+                    theme.text_primary
                 })
                 .child(q.instrument_id.clone()),
         )
         .child(
             div()
                 .w(px(126.0))
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .whitespace_nowrap()
                 .overflow_hidden()
                 .child(q.name.clone()),
@@ -245,9 +255,9 @@ fn render_quote_row(
             div()
                 .w(px(50.0))
                 .text_color(if q.exchange.requires_today_yesterday_offset() {
-                    Theme::accent_amber()
+                    theme.accent_amber
                 } else {
-                    Theme::text_muted()
+                    theme.text_muted
                 })
                 .child(q.exchange.as_code().to_owned()),
         )
@@ -281,7 +291,7 @@ fn render_quote_row(
                 .w(px(72.0))
                 .flex()
                 .justify_end()
-                .text_color(Theme::up_red())
+                .text_color(theme.up_red)
                 .child(format_price(q.bid_price(0), q.price_tick)),
         )
         .child(
@@ -289,7 +299,7 @@ fn render_quote_row(
                 .w(px(46.0))
                 .flex()
                 .justify_end()
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .child(q.bid_vol(0).to_string()),
         )
         .child(
@@ -297,7 +307,7 @@ fn render_quote_row(
                 .w(px(72.0))
                 .flex()
                 .justify_end()
-                .text_color(Theme::down_green())
+                .text_color(theme.down_green)
                 .child(format_price(q.ask_price(0), q.price_tick)),
         )
         .child(
@@ -305,7 +315,7 @@ fn render_quote_row(
                 .w(px(46.0))
                 .flex()
                 .justify_end()
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .child(q.ask_vol(0).to_string()),
         )
         .child(
@@ -313,7 +323,7 @@ fn render_quote_row(
                 .w(px(72.0))
                 .flex()
                 .justify_end()
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .child(q.tick.volume.to_string()),
         )
         .child(
@@ -321,7 +331,7 @@ fn render_quote_row(
                 .w(px(72.0))
                 .flex()
                 .justify_end()
-                .text_color(Theme::text_muted())
+                .text_color(theme.text_muted)
                 .child((q.tick.open_interest.round() as i64).to_string()),
         )
         .child(
@@ -329,7 +339,7 @@ fn render_quote_row(
                 .w(px(128.0))
                 .flex()
                 .justify_end()
-                .text_color(Theme::text_muted())
+                .text_color(theme.text_muted)
                 .child(limits_str),
         )
         .into_any_element()
