@@ -1,0 +1,247 @@
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+
+use crate::engine::types::{PricingMode, exchange_code, format_price};
+use crate::ui::RapierDeskApp;
+use crate::ui::theme::Theme;
+
+pub fn render_depth_panel(
+    app: &RapierDeskApp,
+    _window: &mut Window,
+    cx: &mut Context<RapierDeskApp>,
+) -> AnyElement {
+    let quote = app.selected_quote();
+
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(24.0))
+        .px(px(10.0))
+        .bg(Theme::bg_header())
+        .border_b_1()
+        .border_color(Theme::border())
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(Theme::text_secondary())
+                .child("5-LEVEL DEPTH 五档盘口"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(Theme::accent_cyan())
+                .child(
+                    quote
+                        .map(|q| format!("{} · {}", q.instrument_id, exchange_code(&q.exchange)))
+                        .unwrap_or_else(|| "--".to_owned()),
+                ),
+        );
+
+    let Some(q) = quote else {
+        return div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .bg(Theme::bg_panel())
+            .border_1()
+            .border_color(Theme::border())
+            .rounded(px(4.0))
+            .child(header)
+            .child(
+                div()
+                    .p(px(12.0))
+                    .text_xs()
+                    .text_color(Theme::text_muted())
+                    .child("Select a contract to inspect 5-level depth"),
+            )
+            .into_any_element();
+    };
+
+    let max_vol = q
+        .ask_volumes
+        .iter()
+        .chain(q.bid_volumes.iter())
+        .copied()
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+
+    let mut asks = div().flex().flex_col();
+    for lvl in (0..5).rev() {
+        let price = q.ask_prices[lvl];
+        let vol = q.ask_volumes[lvl];
+        let bar_w = ((vol as f32 / max_vol) * 90.0).clamp(4.0, 90.0);
+        let tick = q.price_tick;
+        asks = asks.child(
+            div()
+                .id(SharedString::from(format!("depth-ask-{lvl}")))
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(18.0))
+                .px(px(10.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(Theme::bg_row_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ticket_pricing = PricingMode::Limit;
+                    this.ticket_limit_price = Some(price);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(42.0))
+                        .text_xs()
+                        .text_color(Theme::text_muted())
+                        .child(format!("Ask {}", lvl + 1)),
+                )
+                .child(
+                    div()
+                        .w(px(76.0))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Theme::down_green())
+                        .child(format_price(price, tick)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(6.0))
+                        .w(px(136.0))
+                        .child(
+                            div()
+                                .h(px(10.0))
+                                .w(px(bar_w))
+                                .rounded(px(2.0))
+                                .bg(Theme::down_green_bg()),
+                        )
+                        .child(
+                            div()
+                                .w(px(36.0))
+                                .flex()
+                                .justify_end()
+                                .text_xs()
+                                .text_color(Theme::text_secondary())
+                                .child(vol.to_string()),
+                        ),
+                ),
+        );
+    }
+
+    let spread = (q.ask_prices[0] - q.bid_prices[0]).max(0.0);
+    let mid_strip = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(23.0))
+        .px(px(10.0))
+        .bg(Theme::bg_panel_alt())
+        .border_y_1()
+        .border_color(Theme::border())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(Theme::price_color(q.change))
+                        .child(format_price(q.last_price, q.price_tick)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(Theme::price_color(q.change))
+                        .child(format!("{:+.2}%", q.change_pct)),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(Theme::text_muted())
+                .child(format!("Spread {}", format_price(spread, q.price_tick))),
+        );
+
+    let mut bids = div().flex().flex_col();
+    for lvl in 0..5 {
+        let price = q.bid_prices[lvl];
+        let vol = q.bid_volumes[lvl];
+        let bar_w = ((vol as f32 / max_vol) * 90.0).clamp(4.0, 90.0);
+        let tick = q.price_tick;
+        bids = bids.child(
+            div()
+                .id(SharedString::from(format!("depth-bid-{lvl}")))
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(18.0))
+                .px(px(10.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(Theme::bg_row_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ticket_pricing = PricingMode::Limit;
+                    this.ticket_limit_price = Some(price);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(42.0))
+                        .text_xs()
+                        .text_color(Theme::text_muted())
+                        .child(format!("Bid {}", lvl + 1)),
+                )
+                .child(
+                    div()
+                        .w(px(76.0))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Theme::up_red())
+                        .child(format_price(price, tick)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(6.0))
+                        .w(px(136.0))
+                        .child(
+                            div()
+                                .h(px(10.0))
+                                .w(px(bar_w))
+                                .rounded(px(2.0))
+                                .bg(Theme::up_red_bg()),
+                        )
+                        .child(
+                            div()
+                                .w(px(36.0))
+                                .flex()
+                                .justify_end()
+                                .text_xs()
+                                .text_color(Theme::text_secondary())
+                                .child(vol.to_string()),
+                        ),
+                ),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .bg(Theme::bg_panel())
+        .border_1()
+        .border_color(Theme::border())
+        .rounded(px(4.0))
+        .overflow_hidden()
+        .child(header)
+        .child(asks)
+        .child(mid_strip)
+        .child(bids)
+        .into_any_element()
+}
