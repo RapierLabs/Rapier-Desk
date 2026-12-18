@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/ctp-bridge",
+    "crates/app",
+]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Rapier Lab"]
+license-file = "LICENSE"
+publish = false
+
+[workspace.dependencies]
+rapier-core = { path = "crates/core" }
+rapier-ctp-bridge = { path = "crates/ctp-bridge" }
+
+cc = "1"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+crossbeam-channel = "0.5"
+encoding_rs = "0.8"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

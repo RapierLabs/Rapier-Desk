@@ -1,0 +1,70 @@
+Business Source License 1.1
+
+License text copyright (c) 2017 MariaDB Corporation Ab, All Rights Reserved.
+"Business Source License" is a trademark of MariaDB Corporation Ab.
+
+Licensor:             Rapier Lab
+Licensed Work:        Rapier Desk (the "Licensed Work")
+Additional Use Grant: You may make non-commercial use of the Licensed Work,
+                      including viewing, studying, modifying, and compiling
+                      the source code for personal, educational, or internal
+                      non-production research purposes. You may not distribute,
+                      sublicense, sell, rent, lease, or offer the Licensed Work
+                      (or any derivative work thereof) as a commercial product
+                      or paid service, nor use it for commercial trading
+                      operations on behalf of third parties, without a separate
+                      written commercial license from Rapier Lab.
+Change Date:          2030-12-17
+Change License:       Apache License 2.0
+
+Notice
+
+The Licensed Work is Copyright (c) 2026 Rapier Lab. All Rights Reserved.
+
+The Licensed Work is licensed under the Business Source License 1.1 (this "License").
+You may obtain a copy of the License at:
+    https://mariadb.com/bsl11/
+
+Terms
+
+The Licensor hereby grants you the right to copy, modify, create derivative works,
+redistribute, and make non-production use of the Licensed Work. The Licensor may
+make an Additional Use Grant, above, permitting limited production use.
+
+Effective on the Change Date, or the fourth anniversary of the first publicly
+available distribution of a specific version of the Licensed Work under this
+License, whichever comes first, the Licensor hereby grants you rights under the
+terms of the Change License, and the rights granted in the paragraph above terminate.
+
+If your use of the Licensed Work does not comply with the requirements currently
+in effect as described in this License, you must purchase a commercial license
+from the Licensor, its affiliated entities, or authorized resellers, or you must
+refrain from using the Licensed Work.
+
+All copies of the original and modified Licensed Work, and derivative works of
+the Licensed Work, are subject to this License. This License applies separately
+for each version of the Licensed Work and the Change Date may vary for each
+version of the Licensed Work.
+
+You must conspicuously display this License on each original or modified copy of
+the Licensed Work. If you receive the Licensed Work in original or modified form
+from a third party, the terms and conditions set forth in this License apply to
+your use of that work.
+
+Any use of the Licensed Work in violation of this License will automatically
+terminate your rights under this License for the current and all other versions
+of the Licensed Work.
+
+This License does not grant you any right in any trademark or logo of Licensor
+or its affiliates (including without limitation "Rapier Lab" and "Rapier Desk"),
+provided that you may use the name in order to satisfy the notice requirement
+under this License.
+
+AS BETWEEN THE LICENSOR AND YOU, EXCEPT TO THE EXTENT PROHIBITED BY APPLICABLE
+LAW, THE LICENSED WORK IS PROVIDED "AS IS" AND WITHOUT WARRANTIES OF ANY KIND,
+WHETHER EXPRESS, IMPLIED, STATUTORY, OR OTHERWISE, INCLUDING, WITHOUT LIMITATION,
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, OR
+NON-INFRINGEMENT. IN NO EVENT WILL THE LICENSOR BE LIABLE FOR ANY DAMAGES,
+INCLUDING ANY DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+ARISING OUT OF OR RELATING TO THIS LICENSE OR THE USE OF THE LICENSED WORK,
+EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
