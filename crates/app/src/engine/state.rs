@@ -77,6 +77,9 @@ pub struct EngineState {
     pub seq: u64,
     pub phase: SessionPhase,
     pub account: AccountUiState,
+    pub account_baseline: AccountSnapshot,
+    pub position_baseline_prices: HashMap<String, f64>,
+    pub position_baseline_profits: HashMap<(String, u8), f64>,
     pub front_id: i32,
     pub session_id: i32,
     pub brokers: Vec<BrokerConfig>,
@@ -104,6 +107,9 @@ impl EngineState {
             seq: 0,
             phase: SessionPhase::Disconnected,
             account: AccountUiState::default(),
+            account_baseline: AccountSnapshot::default(),
+            position_baseline_prices: HashMap::new(),
+            position_baseline_profits: HashMap::new(),
             front_id: 0,
             session_id: 0,
             brokers: vec![builtin_simulation_broker()],
@@ -134,6 +140,9 @@ impl EngineState {
         self.trades_by_id.clear();
         self.position_summaries.clear();
         self.position_details.clear();
+        self.account_baseline = AccountSnapshot::default();
+        self.position_baseline_prices.clear();
+        self.position_baseline_profits.clear();
         self.pending_guard.clear();
         self.settlement_buf.clear();
         self.settlement_day.clear();
@@ -294,17 +303,34 @@ impl EngineState {
         }
 
         self.tick_count += 1;
+        self.recompute_floating_pnl();
         self.dirty = true;
     }
 
     pub fn ingest_trading_account(&mut self, acc: TradingAccountInfo) {
         self.account.broker_id = acc.broker_id;
-        self.account.snapshot = AccountSnapshot {
+        let static_balance = acc.pre_balance - acc.withdraw + acc.deposit;
+        let computed_dynamic =
+            static_balance + acc.close_profit + acc.position_profit - acc.commission;
+        let dynamic_equity = if acc.balance.is_finite() && acc.balance.abs() > 1e-6 {
+            acc.balance
+        } else {
+            computed_dynamic
+        };
+        let available = if acc.available.is_finite()
+            && (acc.available.abs() > 1e-6 || acc.balance.abs() > 1e-6)
+        {
+            acc.available
+        } else {
+            (dynamic_equity - acc.curr_margin - acc.frozen_margin - acc.frozen_commission).max(0.0)
+        };
+
+        let baseline = AccountSnapshot {
             account_id: acc.account_id,
             trading_day: acc.trading_day,
             pre_balance: acc.pre_balance,
-            dynamic_equity: acc.balance,
-            available: acc.available,
+            dynamic_equity,
+            available,
             curr_margin: acc.curr_margin,
             frozen_margin: acc.frozen_margin,
             frozen_commission: acc.frozen_commission,
@@ -312,7 +338,72 @@ impl EngineState {
             close_profit: acc.close_profit,
             position_profit: acc.position_profit,
         };
+        self.account_baseline = baseline.clone();
+        self.account.snapshot = baseline;
+
+        // Re-anchor per-instrument tick prices to the authoritative CTP TradingAccount snapshot
+        // so subsequent local floating-PnL deltas never drift or double-count.
+        self.position_baseline_prices.clear();
+        for q in &self.quotes {
+            if is_valid_market_price(q.tick.last_price) {
+                self.position_baseline_prices
+                    .insert(q.instrument_id.clone(), q.tick.last_price);
+            }
+        }
+        for (key, pos) in &self.position_summaries {
+            self.position_baseline_profits
+                .insert(key.clone(), pos.position_profit);
+        }
         self.dirty = true;
+    }
+
+    /// Recompute local tick-driven floating PnL delta on top of the authoritative
+    /// CTP `account_baseline`, updating per-position and account metrics in real time.
+    pub fn recompute_floating_pnl(&mut self) {
+        if self.position_summaries.is_empty() || self.account_baseline.account_id.is_empty() {
+            return;
+        }
+        let mut total_delta = 0.0_f64;
+
+        for (key, pos) in &mut self.position_summaries {
+            if pos.total_volume <= 0 {
+                continue;
+            }
+            let Some(&q_idx) = self.quote_index.get(&pos.instrument_id) else {
+                continue;
+            };
+            let latest_price = self.quotes[q_idx].tick.last_price;
+            if !is_valid_market_price(latest_price) {
+                continue;
+            }
+
+            let base_price = *self
+                .position_baseline_prices
+                .entry(pos.instrument_id.clone())
+                .or_insert(latest_price);
+            let mult = self
+                .instruments
+                .get(&pos.instrument_id)
+                .map(|i| i.volume_multiple.max(1))
+                .unwrap_or(1);
+
+            let delta = AccountSnapshot::compute_position_pnl_delta(
+                pos.direction,
+                pos.total_volume,
+                mult,
+                base_price,
+                latest_price,
+            );
+            total_delta += delta;
+
+            let base_profit = *self
+                .position_baseline_profits
+                .entry(key.clone())
+                .or_insert(pos.position_profit);
+            pos.position_profit = base_profit + delta;
+        }
+
+        self.account.snapshot = self.account_baseline.with_floating_pnl_delta(total_delta);
     }
 
     pub fn ingest_position(&mut self, pos: InvestorPositionInfo) {
@@ -346,7 +437,7 @@ impl EngineState {
         // CTP may return separate rows for Today and History on SHFE/INE; aggregate per (instrument, dir).
         let entry = self
             .position_summaries
-            .entry(key)
+            .entry(key.clone())
             .or_insert_with(|| PositionSummary {
                 instrument_id: pos.instrument_id.clone(),
                 exchange: Exchange::from_code(&pos.exchange_id),
@@ -384,6 +475,8 @@ impl EngineState {
         }
         entry.position_profit += pos.position_profit;
         entry.use_margin += pos.use_margin;
+        self.position_baseline_profits
+            .insert(key, entry.position_profit);
         self.dirty = true;
     }
 

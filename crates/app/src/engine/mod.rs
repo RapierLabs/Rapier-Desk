@@ -2,7 +2,7 @@ pub mod brokers;
 pub mod state;
 pub mod types;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,7 +19,9 @@ use rapier_ctp_bridge::{
     QueryRateLimiter, SimConfig, SimCtpGateway,
 };
 
-use crate::engine::brokers::{builtin_simulation_broker, is_simulation_broker};
+use crate::engine::brokers::{
+    builtin_simulation_broker, default_brokers_xml_path, is_simulation_broker,
+};
 use crate::engine::state::{
     EngineState, dir_to_ctp, offset_to_ctp, shanghai_clock_str, shanghai_trading_day_str,
 };
@@ -30,6 +32,9 @@ use crate::engine::types::{
 
 /// Simulation market data tick cadence (180ms for lively, readable terminal updates).
 const SIM_TICK_INTERVAL: Duration = Duration::from_millis(180);
+
+/// Periodic CTP `ReqQryTradingAccount` sync cadence (rate-limited by `QueryRateLimiter`).
+const ACCOUNT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 enum ActiveGateway {
     Sim(Arc<SimCtpGateway>),
@@ -107,16 +112,39 @@ struct EngineRuntime {
     receiving_positions: bool,
     receiving_position_details: bool,
     sim_seeded: bool,
+    /// Instruments already subscribed to market data in the current session.
+    subscribed_instruments: HashSet<String>,
 }
 
 impl EngineRuntime {
     fn new(config: &AppConfig) -> Self {
         let mut state = EngineState::new();
-        if let Some(path) = &config.brokers_xml_path
-            && let Ok(parsed) = parse_brokers_xml_file(path)
-        {
-            state.brokers = vec![builtin_simulation_broker()];
-            state.brokers.extend(parsed);
+        let xml_path = config
+            .brokers_xml_path
+            .clone()
+            .or_else(default_brokers_xml_path);
+        if let Some(path) = xml_path {
+            match parse_brokers_xml_file(&path) {
+                Ok(parsed) if !parsed.is_empty() => {
+                    let count = parsed.len();
+                    let mut list = parsed;
+                    list.push(builtin_simulation_broker());
+                    state.brokers = list;
+                    tracing::info!(
+                        path = %path.display(),
+                        brokers = count,
+                        "Loaded brokers XML on startup"
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %err,
+                        "Failed to parse default brokers XML on startup"
+                    );
+                }
+            }
         }
         let config_store = default_app_data_dir().ok().map(AppConfigStore::new);
         Self {
@@ -129,7 +157,33 @@ impl EngineRuntime {
             receiving_positions: false,
             receiving_position_details: false,
             sim_seeded: false,
+            subscribed_instruments: HashSet::new(),
         }
+    }
+
+    fn subscribe_new_instruments(&mut self, ids: &[String]) -> usize {
+        let to_sub: Vec<String> = ids
+            .iter()
+            .filter(|id| !id.is_empty() && !self.subscribed_instruments.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if to_sub.is_empty() {
+            return 0;
+        }
+        if let Some(active) = &self.gateway {
+            if let Err(err) = active.as_gateway().subscribe_market_data(&to_sub) {
+                tracing::warn!(error = %err, count = to_sub.len(), "subscribe_market_data failed");
+                return 0;
+            }
+            for id in &to_sub {
+                self.subscribed_instruments.insert(id.clone());
+            }
+            if let Some(sim) = active.as_sim() {
+                let _ = sim.step_ticks();
+            }
+            return to_sub.len();
+        }
+        0
     }
 
     fn enqueue_query(&mut self, q: QueuedQuery) {
@@ -202,6 +256,14 @@ impl EngineRuntime {
             EngineCommand::CloseAllPositions { auto_priority } => {
                 self.handle_close_all(auto_priority)
             }
+            EngineCommand::RefreshAccount => {
+                if self.state.phase.is_ready() {
+                    self.enqueue_query(QueuedQuery::TradingAccount);
+                    self.enqueue_query(QueuedQuery::Positions);
+                    self.state
+                        .push_notice(NoticeLevel::Info, "正在向柜台查询最新资金与持仓...");
+                }
+            }
             EngineCommand::LoadBrokersXml { path } => self.handle_load_brokers_xml(&path),
             EngineCommand::SaveConfig(cfg) => {
                 if let Some(store) = &self.config_store
@@ -222,8 +284,27 @@ impl EngineRuntime {
         self.handle_disconnect();
         self.state.reset_session_data();
         self.sim_seeded = false;
+        self.subscribed_instruments.clear();
 
         let is_sim = is_simulation_broker(&req.broker);
+        if !is_sim {
+            if req.user_id.trim().is_empty() {
+                self.state
+                    .push_notice(NoticeLevel::Error, "请输入用户名 / 资金账号 (User ID)");
+                return;
+            }
+            if req.password.is_empty() {
+                self.state
+                    .push_notice(NoticeLevel::Error, "请输入交易密码 (Password)");
+                return;
+            }
+            if req.auth_code.trim().is_empty() {
+                self.state
+                    .push_notice(NoticeLevel::Error, "请输入授权码 (AuthCode)");
+                return;
+            }
+        }
+
         self.state.account.broker_id = req.broker.broker_id.clone();
         self.state.account.broker_name = req.broker.broker_name.clone();
         self.state.account.snapshot.account_id = req.user_id.clone();
@@ -253,16 +334,15 @@ impl EngineRuntime {
             };
             ActiveGateway::Sim(Arc::new(SimCtpGateway::new(sim_cfg)))
         } else {
-            let trade_fronts = req
+            let selected_server = req
                 .broker
                 .servers
-                .first()
+                .get(req.server_idx)
+                .or_else(|| req.broker.servers.first());
+            let trade_fronts = selected_server
                 .map(|s| s.trading_fronts.clone())
                 .unwrap_or_default();
-            let md_fronts = req
-                .broker
-                .servers
-                .first()
+            let md_fronts = selected_server
                 .map(|s| s.market_data_fronts.clone())
                 .unwrap_or_default();
             let flow_dir = default_app_data_dir()
@@ -655,11 +735,12 @@ impl EngineRuntime {
         match parse_brokers_xml_file(Path::new(path)) {
             Ok(parsed) => {
                 let count = parsed.len();
-                self.state.brokers = vec![builtin_simulation_broker()];
-                self.state.brokers.extend(parsed);
+                let mut list = parsed;
+                list.push(builtin_simulation_broker());
+                self.state.brokers = list;
                 self.state.push_notice(
                     NoticeLevel::Success,
-                    format!("Loaded {count} broker(s) from {path}"),
+                    format!("已加载 {count} 家期货公司 ({path})"),
                 );
             }
             Err(err) => {
@@ -862,6 +943,18 @@ impl EngineRuntime {
                     let _ = sim.seed_yesterday_position("rb2510", CtpDirection::Buy, 3, 3438.0);
                     let _ = sim.seed_yesterday_position("au2506", CtpDirection::Buy, 1, 617.80);
                     let _ = sim.seed_yesterday_position("IF2506", CtpDirection::Sell, 1, 3930.0);
+                    let filled_ref = self.state.order_ref_gen.next_ref();
+                    let _ = sim.insert_order(&BridgeOrderInsertRequest {
+                        instrument_id: "rb2510".to_owned(),
+                        exchange_id: "SHFE".to_owned(),
+                        order_ref: filled_ref,
+                        direction: CtpDirection::Buy,
+                        offset_flag: rapier_ctp_bridge::CtpOffsetFlag::Open,
+                        hedge_flag: CtpHedgeFlag::Speculation,
+                        order_price_type: CtpOrderPriceType::LimitPrice,
+                        limit_price: 3500.0,
+                        volume: 1,
+                    });
                     let resting_ref = self.state.order_ref_gen.next_ref();
                     let _ = sim.insert_order(&BridgeOrderInsertRequest {
                         instrument_id: "rb2510".to_owned(),
@@ -878,11 +971,11 @@ impl EngineRuntime {
 
                 self.state.phase = SessionPhase::Ready;
                 self.enqueue_query(QueuedQuery::Instruments);
+                self.enqueue_query(QueuedQuery::Trades);
                 self.enqueue_query(QueuedQuery::TradingAccount);
                 self.enqueue_query(QueuedQuery::Positions);
                 self.enqueue_query(QueuedQuery::PositionDetails);
                 self.enqueue_query(QueuedQuery::Orders);
-                self.enqueue_query(QueuedQuery::Trades);
 
                 self.state.push_notice(
                     NoticeLevel::Success,
@@ -906,19 +999,10 @@ impl EngineRuntime {
                     self.state.ingest_instrument(info);
                 }
                 if is_last {
-                    let ids: Vec<String> = self.state.instruments.keys().cloned().collect();
-                    let count = ids.len();
-                    if let Some(active) = &self.gateway
-                        && !ids.is_empty()
-                    {
-                        let _ = active.as_gateway().subscribe_market_data(&ids);
-                    }
-                    if let Some(sim) = self.gateway.as_ref().and_then(ActiveGateway::as_sim) {
-                        let _ = sim.step_ticks();
-                    }
+                    let count = self.state.instruments.len();
                     self.state.push_notice(
                         NoticeLevel::Success,
-                        format!("Synced {count} contract(s) and subscribed market data"),
+                        format!("Synced {count} contract(s); awaiting today's trades for auto-subscription"),
                     );
                 }
             }
@@ -928,6 +1012,16 @@ impl EngineRuntime {
                     return;
                 }
                 if let Some(acc) = data {
+                    tracing::debug!(
+                        account_id = %acc.account_id,
+                        balance = acc.balance,
+                        available = acc.available,
+                        curr_margin = acc.curr_margin,
+                        close_profit = acc.close_profit,
+                        position_profit = acc.position_profit,
+                        commission = acc.commission,
+                        "RspQryTradingAccount ingested"
+                    );
                     self.state.ingest_trading_account(acc);
                 }
             }
@@ -978,9 +1072,56 @@ impl EngineRuntime {
                     self.state.ingest_order(ord);
                 }
             }
-            CtpEvent::RspQryTrade { data, .. } => {
+            CtpEvent::RspQryTrade {
+                data,
+                is_last,
+                error,
+                ..
+            } => {
+                if let Some(err) = error {
+                    tracing::warn!(error_id = err.error_id, msg = %err.error_msg, "RspQryTrade error");
+                    return;
+                }
                 if let Some(trade) = data {
                     self.state.ingest_trade(trade);
+                }
+                if is_last {
+                    let trading_day = self.state.account.snapshot.trading_day.as_str();
+                    let mut today_traded: Vec<String> = self
+                        .state
+                        .trades_by_id
+                        .values()
+                        .filter(|t| {
+                            trading_day.is_empty()
+                                || t.trading_day.is_empty()
+                                || t.trading_day == trading_day
+                        })
+                        .map(|t| t.instrument_id.clone())
+                        .collect();
+                    today_traded.sort();
+                    today_traded.dedup();
+
+                    let newly_sub = self.subscribe_new_instruments(&today_traded);
+                    let total_today = today_traded.len();
+                    if total_today > 0 {
+                        tracing::info!(
+                            today_traded = total_today,
+                            newly_subscribed = newly_sub,
+                            "Subscribed market data for today's traded contracts only"
+                        );
+                        self.state.push_notice(
+                            NoticeLevel::Success,
+                            format!(
+                                "已默认订阅今日成交合约 {total_today} 个 ({})",
+                                today_traded.join(", ")
+                            ),
+                        );
+                    } else {
+                        self.state.push_notice(
+                            NoticeLevel::Info,
+                            "今日暂无成交记录，默认未订阅行情合约",
+                        );
+                    }
                 }
             }
             CtpEvent::RtnDepthMarketData(md) => {
@@ -1009,11 +1150,13 @@ impl EngineRuntime {
                     volume = trade.volume,
                     "RtnTrade"
                 );
+                let traded_inst = trade.instrument_id.clone();
                 let msg = format!(
                     "Filled #{} {} {:?} x{} @ {:.2}",
                     trade.order_ref, trade.instrument_id, trade.direction, trade.volume, trade.price
                 );
                 self.state.ingest_trade(trade);
+                self.subscribe_new_instruments(&[traded_inst]);
                 self.state.push_notice(NoticeLevel::Success, msg);
                 self.enqueue_query(QueuedQuery::TradingAccount);
                 self.enqueue_query(QueuedQuery::Positions);
@@ -1097,6 +1240,7 @@ fn run_engine_loop(
 
     let mut last_flush = Instant::now();
     let mut last_sim_tick = Instant::now();
+    let mut last_account_poll = Instant::now();
 
     loop {
         let next_flush_in = ui_flush_interval.saturating_sub(last_flush.elapsed());
@@ -1116,6 +1260,12 @@ fn run_engine_loop(
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+
+        // Periodically query authoritative CTP TradingAccount (respects token-bucket rate limiter).
+        if rt.state.phase.is_ready() && last_account_poll.elapsed() >= ACCOUNT_POLL_INTERVAL {
+            rt.enqueue_query(QueuedQuery::TradingAccount);
+            last_account_poll = Instant::now();
         }
 
         // Pump rate-limited queries and drain gateway CtpEvent channel.
@@ -1159,6 +1309,7 @@ mod tests {
 
         rt.handle_command(EngineCommand::Login(LoginCommand {
             broker: builtin_simulation_broker(),
+            server_idx: 0,
             user_id: "88001234".to_owned(),
             password: "sim-password".to_owned(),
             app_id: "rapier_desk_mvp".to_owned(),
@@ -1184,6 +1335,10 @@ mod tests {
         assert!(rt.state.phase.is_ready());
         assert!(!rt.state.quotes.is_empty());
         assert!(!rt.state.position_summaries.is_empty());
+        // Startup auto-subscription only subscribes contracts traded today (rb2510), not all contracts.
+        assert_eq!(rt.subscribed_instruments.len(), 1);
+        assert!(rt.subscribed_instruments.contains("rb2510"));
+        assert!(!rt.subscribed_instruments.contains("IF2506"));
 
         // Submit an aggressive Counterparty Buy order on rb2510 through core order_engine + SimCtpGateway.
         let trades_before = rt.state.trades_by_id.len();
@@ -1206,5 +1361,60 @@ mod tests {
         let snap = rt.state.build_snapshot();
         assert_eq!(snap.last_processed_client_token, 42);
         assert!(snap.trades.len() > trades_before);
+    }
+
+    #[test]
+    fn trading_account_query_and_tick_floating_pnl_calculation() {
+        let mut rt = EngineRuntime::new(&AppConfig::default());
+
+        rt.handle_command(EngineCommand::Login(LoginCommand {
+            broker: builtin_simulation_broker(),
+            server_idx: 0,
+            user_id: "88001234".to_owned(),
+            password: "sim-password".to_owned(),
+            app_id: "rapier_desk_mvp".to_owned(),
+            auth_code: "0000000000000000".to_owned(),
+            simulate_password_change: false,
+        }));
+        for _ in 0..8 {
+            rt.pump_queries();
+            rt.drain_gateway_events();
+        }
+        rt.handle_command(EngineCommand::ConfirmSettlement);
+        for _ in 0..10 {
+            rt.pump_queries();
+            rt.drain_gateway_events();
+        }
+
+        // Baseline after authoritative RspQryTradingAccount + RspQryInvestorPosition:
+        // rb2510 has 3 yesterday long + 1 today long = 4 lots (multiplier = 10).
+        let base_equity = rt.state.account.snapshot.dynamic_equity;
+        let base_available = rt.state.account.snapshot.available;
+        let base_pos_profit = rt.state.account.snapshot.position_profit;
+        let base_rb_price = *rt
+            .state
+            .position_baseline_prices
+            .get("rb2510")
+            .expect("rb2510 baseline price should be anchored");
+
+        // Push a +10 tick move on rb2510: 4 lots * 10 multiplier * +10 = +400.0 PnL delta.
+        let sim = rt.gateway.as_ref().and_then(ActiveGateway::as_sim).unwrap();
+        let _ = sim.set_market_price("rb2510", base_rb_price + 10.0);
+        rt.drain_gateway_events();
+
+        assert!(
+            (rt.state.account.snapshot.position_profit - (base_pos_profit + 400.0)).abs() < 1e-6
+        );
+        assert!((rt.state.account.snapshot.dynamic_equity - (base_equity + 400.0)).abs() < 1e-6);
+        assert!((rt.state.account.snapshot.available - (base_available + 400.0)).abs() < 1e-6);
+
+        // Manual RefreshAccount command re-queries authoritative TradingAccount and re-anchors baseline.
+        rt.handle_command(EngineCommand::RefreshAccount);
+        for _ in 0..6 {
+            rt.pump_queries();
+            rt.drain_gateway_events();
+        }
+        let anchored_price = *rt.state.position_baseline_prices.get("rb2510").unwrap();
+        assert!((anchored_price - (base_rb_price + 10.0)).abs() < 1e-6);
     }
 }

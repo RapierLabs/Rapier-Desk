@@ -179,6 +179,7 @@ pub struct AccountUiState {
 #[derive(Debug, Clone)]
 pub struct LoginCommand {
     pub broker: BrokerConfig,
+    pub server_idx: usize,
     pub user_id: String,
     pub password: String,
     pub app_id: String,
@@ -244,6 +245,7 @@ pub enum EngineCommand {
     CloseAllPositions {
         auto_priority: AutoOffsetPriority,
     },
+    RefreshAccount,
     LoadBrokersXml {
         path: String,
     },
