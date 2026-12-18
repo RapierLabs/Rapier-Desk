@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::tab::{Tab, TabBar};
-use rapier_core::{Direction, OffsetFlag, OrderStatus};
+use rapier_core::{Direction, Exchange, OffsetFlag, OrderStatus, PositionSummary};
 use rust_i18n::t;
 
 use crate::engine::types::EngineCommand;
@@ -22,8 +24,9 @@ pub fn render_bottom_tabs(
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
     let theme = Theme::current();
+    let grouped_positions = group_positions_by_contract(&app.snapshot.position_summaries);
     let counts = [
-        app.snapshot.position_summaries.len(),
+        grouped_positions.len(),
         app.snapshot.position_details.len(),
         app.snapshot.active_orders.len(),
         app.snapshot.all_orders.len(),
@@ -65,51 +68,187 @@ pub fn render_bottom_tabs(
         .into_any_element()
 }
 
+struct ContractPositionRow<'a> {
+    instrument_id: String,
+    exchange: Exchange,
+    long: Option<&'a PositionSummary>,
+    short: Option<&'a PositionSummary>,
+}
+
+fn group_positions_by_contract(summaries: &[PositionSummary]) -> Vec<ContractPositionRow<'_>> {
+    let mut map: BTreeMap<String, ContractPositionRow<'_>> = BTreeMap::new();
+    for pos in summaries {
+        let entry = map
+            .entry(pos.instrument_id.clone())
+            .or_insert_with(|| ContractPositionRow {
+                instrument_id: pos.instrument_id.clone(),
+                exchange: pos.exchange.clone(),
+                long: None,
+                short: None,
+            });
+        match pos.direction {
+            Direction::Buy => entry.long = Some(pos),
+            Direction::Sell => entry.short = Some(pos),
+        }
+    }
+    map.into_values().collect()
+}
+
 fn render_position_summary(
     app: &RapierDeskApp,
     theme: &ThemePalette,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
     let row_hover = theme.bg_row_hover;
+    let grouped = group_positions_by_contract(&app.snapshot.position_summaries);
     let header = table_header(
         &[
             (t!("tabs.col.contract").into_owned(), 86.0, false),
             (t!("tabs.col.exchange").into_owned(), 56.0, false),
-            (t!("tabs.col.direction").into_owned(), 64.0, false),
-            (t!("tabs.col.total").into_owned(), 56.0, true),
-            (t!("tabs.col.available").into_owned(), 56.0, true),
-            (t!("tabs.col.today").into_owned(), 56.0, true),
-            (t!("tabs.col.yesterday").into_owned(), 56.0, true),
-            (t!("tabs.col.frozen").into_owned(), 56.0, true),
-            (t!("tabs.col.avg_open").into_owned(), 82.0, true),
+            (t!("tabs.col.long_total").into_owned(), 62.0, true),
+            (t!("tabs.col.long_avail").into_owned(), 62.0, true),
+            (t!("tabs.col.long_avg").into_owned(), 82.0, true),
+            (t!("tabs.col.short_total").into_owned(), 62.0, true),
+            (t!("tabs.col.short_avail").into_owned(), 62.0, true),
+            (t!("tabs.col.short_avg").into_owned(), 82.0, true),
             (t!("tabs.col.last").into_owned(), 82.0, true),
             (t!("tabs.col.unrealized_pnl").into_owned(), 112.0, true),
-            (t!("tabs.col.margin").into_owned(), 104.0, true),
-            (t!("tabs.col.actions").into_owned(), 136.0, true),
+            (t!("tabs.col.margin").into_owned(), 98.0, true),
+            (t!("tabs.col.actions").into_owned(), 156.0, true),
         ],
         theme,
     );
 
+    let none_str = t!("common.none_placeholder").into_owned();
     let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
-    if app.snapshot.position_summaries.is_empty() {
+    if grouped.is_empty() {
         rows = rows.child(empty_row(&t!("tabs.empty.positions"), theme));
     } else {
-        for (i, pos) in app.snapshot.position_summaries.iter().enumerate() {
-            let inst_close = pos.instrument_id.clone();
-            let inst_rev = pos.instrument_id.clone();
-            let inst_sel = pos.instrument_id.clone();
-            let dir = pos.direction;
-            let avail = pos.available_volume();
-            let dir_color = if dir == Direction::Buy {
-                theme.up_red
-            } else {
-                theme.down_green
-            };
-            let dir_label = if dir == Direction::Buy {
-                t!("common.dir.long").into_owned()
-            } else {
-                t!("common.dir.short").into_owned()
-            };
+        for (i, row_data) in grouped.iter().enumerate() {
+            let inst_sel = row_data.instrument_id.clone();
+
+            let (long_total_str, long_avail_str, long_avg_str, long_avail_vol) =
+                if let Some(p) = row_data.long {
+                    let av = p.available_volume();
+                    (
+                        p.total_volume.to_string(),
+                        av.to_string(),
+                        format!("{:.2}", p.avg_open_price),
+                        av,
+                    )
+                } else {
+                    (none_str.clone(), none_str.clone(), none_str.clone(), 0)
+                };
+
+            let (short_total_str, short_avail_str, short_avg_str, short_avail_vol) =
+                if let Some(p) = row_data.short {
+                    let av = p.available_volume();
+                    (
+                        p.total_volume.to_string(),
+                        av.to_string(),
+                        format!("{:.2}", p.avg_open_price),
+                        av,
+                    )
+                } else {
+                    (none_str.clone(), none_str.clone(), none_str.clone(), 0)
+                };
+
+            let total_pnl = row_data.long.map_or(0.0, |p| p.position_profit)
+                + row_data.short.map_or(0.0, |p| p.position_profit);
+            let total_margin = row_data.long.map_or(0.0, |p| p.use_margin)
+                + row_data.short.map_or(0.0, |p| p.use_margin);
+
+            let last_price_str = app
+                .snapshot
+                .quotes
+                .iter()
+                .find(|q| q.instrument_id == row_data.instrument_id)
+                .map(|q| format!("{:.2}", q.last_price()))
+                .unwrap_or_else(|| none_str.clone());
+
+            let mut actions = div()
+                .w(px(156.0))
+                .flex_shrink_0()
+                .flex()
+                .justify_end()
+                .gap(px(4.0));
+
+            if row_data.long.is_some() {
+                let inst_close = row_data.instrument_id.clone();
+                actions = actions.child(
+                    div()
+                        .id(SharedString::from(format!("pos-close-long-{i}")))
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(3.0))
+                        .cursor_pointer()
+                        .bg(theme.up_red_bg)
+                        .border_1()
+                        .border_color(theme.up_red)
+                        .text_color(theme.up_red)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_position_one_click(
+                                &inst_close,
+                                Direction::Buy,
+                                long_avail_vol,
+                            );
+                            cx.notify();
+                        }))
+                        .child(t!("tabs.action.close_long").into_owned()),
+                );
+            }
+            if row_data.short.is_some() {
+                let inst_close = row_data.instrument_id.clone();
+                actions = actions.child(
+                    div()
+                        .id(SharedString::from(format!("pos-close-short-{i}")))
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(3.0))
+                        .cursor_pointer()
+                        .bg(theme.down_green_bg)
+                        .border_1()
+                        .border_color(theme.down_green)
+                        .text_color(theme.down_green)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_position_one_click(
+                                &inst_close,
+                                Direction::Sell,
+                                short_avail_vol,
+                            );
+                            cx.notify();
+                        }))
+                        .child(t!("tabs.action.close_short").into_owned()),
+                );
+            }
+            if row_data.long.is_some() ^ row_data.short.is_some() {
+                let inst_rev = row_data.instrument_id.clone();
+                let dir = if row_data.long.is_some() {
+                    Direction::Buy
+                } else {
+                    Direction::Sell
+                };
+                actions = actions.child(
+                    div()
+                        .id(SharedString::from(format!("pos-rev-{i}")))
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(3.0))
+                        .cursor_pointer()
+                        .bg(theme.accent_cyan_bg)
+                        .border_1()
+                        .border_color(theme.accent_cyan)
+                        .text_color(theme.accent_cyan)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.trigger_quick_action(PendingConfirmAction::ReversePosition(
+                                inst_rev.clone(),
+                                dir,
+                            ));
+                            cx.notify();
+                        }))
+                        .child(t!("tabs.action.reverse").into_owned()),
+                );
+            }
 
             rows = rows.child(
                 div()
@@ -131,76 +270,82 @@ fn render_position_summary(
                         this.select_instrument(&inst_sel);
                         cx.notify();
                     }))
-                    .child(cell_left(&pos.instrument_id, 86.0, theme.text_primary, true))
-                    .child(cell_left(pos.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_left(&dir_label, 64.0, dir_color, true))
-                    .child(cell_right(&pos.total_volume.to_string(), 56.0, theme.text_primary, true))
-                    .child(cell_right(&avail.to_string(), 56.0, theme.accent_cyan, true))
-                    .child(cell_right(&pos.today_volume.to_string(), 56.0, theme.text_secondary, false))
-                    .child(cell_right(&pos.yesterday_volume.to_string(), 56.0, theme.text_secondary, false))
-                    .child(cell_right(&pos.frozen_volume.to_string(), 56.0, theme.accent_amber, false))
-                    .child(cell_right(&format!("{:.2}", pos.avg_open_price), 82.0, theme.text_secondary, false))
+                    .child(cell_left(&row_data.instrument_id, 86.0, theme.text_primary, true))
+                    .child(cell_left(row_data.exchange.as_code(), 56.0, theme.text_muted, false))
                     .child(cell_right(
-                        &app.snapshot
-                            .quotes
-                            .iter()
-                            .find(|q| q.instrument_id == pos.instrument_id)
-                            .map(|q| format!("{:.2}", q.last_price()))
-                            .unwrap_or_else(|| t!("common.none_placeholder").into_owned()),
+                        &long_total_str,
+                        62.0,
+                        if row_data.long.is_some() {
+                            theme.up_red
+                        } else {
+                            theme.text_muted
+                        },
+                        row_data.long.is_some(),
+                    ))
+                    .child(cell_right(
+                        &long_avail_str,
+                        62.0,
+                        if row_data.long.is_some() {
+                            theme.accent_cyan
+                        } else {
+                            theme.text_muted
+                        },
+                        row_data.long.is_some(),
+                    ))
+                    .child(cell_right(
+                        &long_avg_str,
                         82.0,
-                        theme.text_primary,
+                        if row_data.long.is_some() {
+                            theme.text_secondary
+                        } else {
+                            theme.text_muted
+                        },
                         false,
                     ))
                     .child(cell_right(
-                        &format_signed_money(pos.position_profit),
+                        &short_total_str,
+                        62.0,
+                        if row_data.short.is_some() {
+                            theme.down_green
+                        } else {
+                            theme.text_muted
+                        },
+                        row_data.short.is_some(),
+                    ))
+                    .child(cell_right(
+                        &short_avail_str,
+                        62.0,
+                        if row_data.short.is_some() {
+                            theme.accent_cyan
+                        } else {
+                            theme.text_muted
+                        },
+                        row_data.short.is_some(),
+                    ))
+                    .child(cell_right(
+                        &short_avg_str,
+                        82.0,
+                        if row_data.short.is_some() {
+                            theme.text_secondary
+                        } else {
+                            theme.text_muted
+                        },
+                        false,
+                    ))
+                    .child(cell_right(&last_price_str, 82.0, theme.text_primary, false))
+                    .child(cell_right(
+                        &format_signed_money(total_pnl),
                         112.0,
-                        theme.pnl_color(pos.position_profit),
+                        theme.pnl_color(total_pnl),
                         true,
                     ))
-                    .child(cell_right(&format!("{:.0}", pos.use_margin), 104.0, theme.text_secondary, false))
-                    .child(
-                        div()
-                            .w(px(136.0))
-                            .flex()
-                            .justify_end()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("pos-close-{i}")))
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.0))
-                                    .cursor_pointer()
-                                    .bg(theme.up_red_bg)
-                                    .border_1()
-                                    .border_color(theme.up_red)
-                                    .text_color(theme.up_red)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.close_position_one_click(&inst_close, dir, avail);
-                                        cx.notify();
-                                    }))
-                                    .child(t!("tabs.action.close").into_owned()),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("pos-rev-{i}")))
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.0))
-                                    .cursor_pointer()
-                                    .bg(theme.accent_cyan_bg)
-                                    .border_1()
-                                    .border_color(theme.accent_cyan)
-                                    .text_color(theme.accent_cyan)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.trigger_quick_action(
-                                            PendingConfirmAction::ReversePosition(inst_rev.clone(), dir),
-                                        );
-                                        cx.notify();
-                                    }))
-                                    .child(t!("tabs.action.reverse").into_owned()),
-                            ),
-                    ),
+                    .child(cell_right(
+                        &format!("{total_margin:.0}"),
+                        98.0,
+                        theme.text_secondary,
+                        false,
+                    ))
+                    .child(actions),
             );
         }
     }
@@ -217,15 +362,15 @@ fn render_position_summary(
 fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
     let header = table_header(
         &[
-            (t!("tabs.col.lot_id").into_owned(), 64.0, false),
+            (t!("tabs.col.lot_id").into_owned(), 112.0, false),
             (t!("tabs.col.contract").into_owned(), 86.0, false),
-            (t!("tabs.col.exchange").into_owned(), 56.0, false),
-            (t!("tabs.col.direction").into_owned(), 64.0, false),
-            (t!("tabs.col.type").into_owned(), 84.0, false),
-            (t!("tabs.col.open_date").into_owned(), 90.0, false),
-            (t!("tabs.col.volume").into_owned(), 64.0, true),
-            (t!("tabs.col.open_price").into_owned(), 90.0, true),
-            (t!("tabs.col.last_price").into_owned(), 90.0, true),
+            (t!("tabs.col.exchange").into_owned(), 58.0, false),
+            (t!("tabs.col.direction").into_owned(), 56.0, false),
+            (t!("tabs.col.type").into_owned(), 72.0, false),
+            (t!("tabs.col.open_date").into_owned(), 92.0, false),
+            (t!("tabs.col.volume").into_owned(), 68.0, true),
+            (t!("tabs.col.open_price").into_owned(), 96.0, true),
+            (t!("tabs.col.last_price").into_owned(), 96.0, true),
             (t!("tabs.col.unrealized_pnl").into_owned(), 120.0, true),
         ],
         theme,
@@ -268,13 +413,18 @@ fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyEleme
                     .border_b_1()
                     .border_color(theme.border)
                     .text_xs()
-                    .child(cell_left(&d.trade_id, 64.0, theme.text_muted, false))
+                    .child(cell_left(&d.trade_id, 112.0, theme.text_muted, false))
                     .child(cell_left(&d.instrument_id, 86.0, theme.text_primary, true))
-                    .child(cell_left(d.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_left(&dir_label, 64.0, dir_color, true))
+                    .child(cell_left(d.exchange.as_code(), 58.0, theme.text_muted, false))
+                    .child(cell_left(&dir_label, 56.0, dir_color, true))
                     .child(
                         div()
-                            .w(px(84.0))
+                            .w(px(72.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .pr(px(8.0))
+                            .overflow_hidden()
                             .child(
                                 div()
                                     .px(px(5.0))
@@ -297,10 +447,10 @@ fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyEleme
                                     }),
                             ),
                     )
-                    .child(cell_left(&d.open_date, 90.0, theme.text_secondary, false))
-                    .child(cell_right(&d.volume.to_string(), 64.0, theme.text_primary, true))
-                    .child(cell_right(&format!("{:.2}", d.open_price), 90.0, theme.text_secondary, false))
-                    .child(cell_right(&last_price_str, 90.0, theme.text_primary, false))
+                    .child(cell_left(&d.open_date, 92.0, theme.text_secondary, false))
+                    .child(cell_right(&d.volume.to_string(), 68.0, theme.text_primary, true))
+                    .child(cell_right(&format!("{:.2}", d.open_price), 96.0, theme.text_secondary, false))
+                    .child(cell_right(&last_price_str, 96.0, theme.text_primary, false))
                     .child(cell_right(
                         &format_signed_money(d.position_profit),
                         120.0,
@@ -600,7 +750,14 @@ fn table_header(cols: &[(String, f32, bool)], theme: &ThemePalette) -> AnyElemen
         .text_color(theme.text_muted);
 
     for (label, w, right) in cols {
-        let mut cell = div().w(px(*w)).flex().items_center();
+        let mut cell = div()
+            .w(px(*w))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .pr(px(8.0))
+            .overflow_hidden()
+            .whitespace_nowrap();
         if *right {
             cell = cell.justify_end();
         }
@@ -612,7 +769,12 @@ fn table_header(cols: &[(String, f32, bool)], theme: &ThemePalette) -> AnyElemen
 fn cell_left(text: &str, width: f32, color: gpui::Rgba, bold: bool) -> AnyElement {
     div()
         .w(px(width))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .pr(px(8.0))
         .overflow_hidden()
+        .whitespace_nowrap()
         .font_weight(if bold {
             FontWeight::SEMIBOLD
         } else {
@@ -626,9 +788,13 @@ fn cell_left(text: &str, width: f32, color: gpui::Rgba, bold: bool) -> AnyElemen
 fn cell_right(text: &str, width: f32, color: gpui::Rgba, bold: bool) -> AnyElement {
     div()
         .w(px(width))
+        .flex_shrink_0()
         .flex()
+        .items_center()
         .justify_end()
+        .pr(px(8.0))
         .overflow_hidden()
+        .whitespace_nowrap()
         .font_weight(if bold {
             FontWeight::SEMIBOLD
         } else {

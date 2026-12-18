@@ -25,6 +25,24 @@ tabs.col.exchange:
 tabs.col.direction:
   zh-CN: "方向"
   en: "Dir"
+tabs.col.long_total:
+  zh-CN: "多总"
+  en: "Long"
+tabs.col.long_avail:
+  zh-CN: "多可平"
+  en: "L.Avail"
+tabs.col.long_avg:
+  zh-CN: "多均价"
+  en: "L.Avg"
+tabs.col.short_total:
+  zh-CN: "空总"
+  en: "Short"
+tabs.col.short_avail:
+  zh-CN: "空可平"
+  en: "S.Avail"
+tabs.col.short_avg:
+  zh-CN: "空均价"
+  en: "S.Avg"
 tabs.col.total:
   zh-CN: "总持仓"
   en: "Total"
@@ -135,6 +153,12 @@ tabs.badge.yesterday:
 tabs.action.close:
   zh-CN: "平仓"
   en: "Close"
+tabs.action.close_long:
+  zh-CN: "平多"
+  en: "Close L"
+tabs.action.close_short:
+  zh-CN: "平空"
+  en: "Close S"
 tabs.action.reverse:
   zh-CN: "反手"
   en: "Rev"
