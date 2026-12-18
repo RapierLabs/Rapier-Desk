@@ -1,0 +1,143 @@
+_version: 2
+
+tabs.position_summary:
+  zh-CN: "1 持仓汇总"
+  en: "1 Positions"
+tabs.position_detail:
+  zh-CN: "2 持仓明细"
+  en: "2 Position Lots"
+tabs.working_orders:
+  zh-CN: "3 活动挂单"
+  en: "3 Working Orders"
+tabs.all_orders:
+  zh-CN: "4 全部委托"
+  en: "4 All Orders"
+tabs.trades:
+  zh-CN: "5 成交记录"
+  en: "5 Trades"
+
+tabs.col.contract:
+  zh-CN: "合约"
+  en: "Contract"
+tabs.col.exchange:
+  zh-CN: "交易所"
+  en: "Exch"
+tabs.col.direction:
+  zh-CN: "方向"
+  en: "Dir"
+tabs.col.total:
+  zh-CN: "总持仓"
+  en: "Total"
+tabs.col.available:
+  zh-CN: "可用"
+  en: "Avail"
+tabs.col.today:
+  zh-CN: "今仓"
+  en: "Today"
+tabs.col.yesterday:
+  zh-CN: "昨仓"
+  en: "Yest"
+tabs.col.frozen:
+  zh-CN: "冻结"
+  en: "Frozen"
+tabs.col.avg_open:
+  zh-CN: "开仓均价"
+  en: "Avg Open"
+tabs.col.last:
+  zh-CN: "最新价"
+  en: "Last"
+tabs.col.unrealized_pnl:
+  zh-CN: "持仓盈亏"
+  en: "Unrealized PnL"
+tabs.col.margin:
+  zh-CN: "保证金"
+  en: "Margin"
+tabs.col.actions:
+  zh-CN: "操作"
+  en: "Actions"
+tabs.col.lot_id:
+  zh-CN: "编号"
+  en: "Lot ID"
+tabs.col.type:
+  zh-CN: "今/昨"
+  en: "Type"
+tabs.col.open_date:
+  zh-CN: "开仓日期"
+  en: "Open Date"
+tabs.col.volume:
+  zh-CN: "手数"
+  en: "Volume"
+tabs.col.open_price:
+  zh-CN: "开仓价"
+  en: "Open Price"
+tabs.col.last_price:
+  zh-CN: "最新价"
+  en: "Last Price"
+tabs.col.order_ref:
+  zh-CN: "报单编号"
+  en: "OrderRef"
+tabs.col.offset:
+  zh-CN: "开平"
+  en: "Offset"
+tabs.col.limit_price:
+  zh-CN: "委托价"
+  en: "Limit Price"
+tabs.col.traded_orig:
+  zh-CN: "成交/报单"
+  en: "Traded / Orig"
+tabs.col.status:
+  zh-CN: "状态"
+  en: "Status"
+tabs.col.time:
+  zh-CN: "时间"
+  en: "Time"
+tabs.col.action:
+  zh-CN: "操作"
+  en: "Action"
+tabs.col.message:
+  zh-CN: "状态说明"
+  en: "Message"
+tabs.col.trade_id:
+  zh-CN: "成交编号"
+  en: "Trade ID"
+tabs.col.fill_price:
+  zh-CN: "成交价"
+  en: "Fill Price"
+tabs.col.date:
+  zh-CN: "日期"
+  en: "Date"
+tabs.col.time_cst:
+  zh-CN: "时间 (CST)"
+  en: "Time (CST)"
+
+tabs.empty.positions:
+  zh-CN: "暂无持仓"
+  en: "No open positions"
+tabs.empty.position_details:
+  zh-CN: "暂无持仓明细"
+  en: "No position detail lots"
+tabs.empty.working_orders:
+  zh-CN: "暂无活动挂单"
+  en: "No active working orders"
+tabs.empty.all_orders:
+  zh-CN: "本会话暂无委托记录"
+  en: "No orders submitted in this session"
+tabs.empty.trades:
+  zh-CN: "暂无成交记录"
+  en: "No executed trades yet"
+
+tabs.badge.today:
+  zh-CN: "今仓"
+  en: "Today"
+tabs.badge.yesterday:
+  zh-CN: "昨仓"
+  en: "Yest"
+tabs.action.close:
+  zh-CN: "平仓"
+  en: "Close"
+tabs.action.reverse:
+  zh-CN: "反手"
+  en: "Rev"
+tabs.action.cancel:
+  zh-CN: "撤单"
+  en: "Cancel"

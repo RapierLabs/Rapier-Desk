@@ -810,6 +810,8 @@ fn config_store_roundtrip_toml_and_json() {
         last_server_name: Some("电信1".to_owned()),
         brokers_xml_path: Some(dir.path().join("brokers.xml")),
         ui_refresh_interval_ms: 5, // below guardrail -> clamped to 16
+        theme_mode: ThemePreference::Light,
+        locale: LocalePreference::En,
         layout: LayoutConfig {
             window_width: 1600.0,
             window_height: 1000.0,
@@ -832,6 +834,67 @@ fn config_store_roundtrip_toml_and_json() {
     assert!(json_path.exists());
     let loaded_json = AppConfigStore::load_from_path(&json_path).unwrap();
     assert_eq!(loaded_json, cfg);
+}
+
+#[test]
+fn theme_and_locale_preferences_defaults_roundtrip_and_backward_compat() {
+    // 1. Verify defaults and canonical locale codes
+    assert_eq!(ThemePreference::default(), ThemePreference::Dark);
+    assert_eq!(LocalePreference::default(), LocalePreference::ZhCn);
+    assert_eq!(LocalePreference::ZhCn.as_code(), "zh-CN");
+    assert_eq!(LocalePreference::En.as_code(), "en");
+    assert_eq!(LocalePreference::from_code("zh-CN"), LocalePreference::ZhCn);
+    assert_eq!(LocalePreference::from_code("en"), LocalePreference::En);
+    assert_eq!(LocalePreference::from_code("en-US"), LocalePreference::En);
+
+    let default_cfg = AppConfig::default();
+    assert_eq!(default_cfg.theme_mode, ThemePreference::Dark);
+    assert_eq!(default_cfg.locale, LocalePreference::ZhCn);
+
+    // 2. Roundtrip TOML & JSON for both preference variants
+    for (theme, locale) in [
+        (ThemePreference::Dark, LocalePreference::ZhCn),
+        (ThemePreference::Light, LocalePreference::En),
+    ] {
+        let cfg = AppConfig {
+            theme_mode: theme,
+            locale,
+            ..AppConfig::default()
+        };
+        let toml_raw = cfg.to_string_format(ConfigFormat::Toml).unwrap();
+        let from_toml = AppConfig::from_str_format(&toml_raw, ConfigFormat::Toml).unwrap();
+        assert_eq!(from_toml.theme_mode, theme);
+        assert_eq!(from_toml.locale, locale);
+
+        let json_raw = cfg.to_string_format(ConfigFormat::Json).unwrap();
+        let from_json = AppConfig::from_str_format(&json_raw, ConfigFormat::Json).unwrap();
+        assert_eq!(from_json.theme_mode, theme);
+        assert_eq!(from_json.locale, locale);
+    }
+
+    // 3. Backward compatibility: legacy TOML and JSON omitting `theme_mode` & `locale`
+    let legacy_toml = r#"
+watchlist = ["rb2510"]
+default_order_volume = 2
+max_order_volume = 80
+default_slippage_ticks = 1
+confirm_order_entry = false
+confirm_quick_actions = true
+ui_refresh_interval_ms = 16
+"#;
+    let parsed_toml = AppConfig::from_str_format(legacy_toml, ConfigFormat::Toml).unwrap();
+    assert_eq!(parsed_toml.theme_mode, ThemePreference::Dark);
+    assert_eq!(parsed_toml.locale, LocalePreference::ZhCn);
+    assert_eq!(parsed_toml.default_order_volume, 2);
+
+    let legacy_json = r#"{
+  "watchlist": ["IF2506"],
+  "default_order_volume": 5
+}"#;
+    let parsed_json = AppConfig::from_str_format(legacy_json, ConfigFormat::Json).unwrap();
+    assert_eq!(parsed_json.theme_mode, ThemePreference::Dark);
+    assert_eq!(parsed_json.locale, LocalePreference::ZhCn);
+    assert_eq!(parsed_json.default_order_volume, 5);
 }
 
 

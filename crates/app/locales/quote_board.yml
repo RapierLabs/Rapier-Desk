@@ -1,0 +1,66 @@
+_version: 2
+
+quote.title:
+  zh-CN: "行情报价"
+  en: "QUOTES"
+quote.filter_all:
+  zh-CN: "全部"
+  en: "ALL"
+quote.contracts_count:
+  zh-CN: "%{count} 个合约"
+  en: "%{count} contracts"
+quote.col.contract:
+  zh-CN: "合约"
+  en: "Contract"
+quote.col.name:
+  zh-CN: "名称"
+  en: "Name"
+quote.col.exchange:
+  zh-CN: "交易所"
+  en: "Exch"
+quote.col.last:
+  zh-CN: "最新价"
+  en: "Last"
+quote.col.change:
+  zh-CN: "涨跌"
+  en: "Chg"
+quote.col.change_pct:
+  zh-CN: "涨跌幅"
+  en: "Chg%"
+quote.col.bid1:
+  zh-CN: "买一价"
+  en: "Bid1"
+quote.col.bid_vol:
+  zh-CN: "买量"
+  en: "BidV"
+quote.col.ask1:
+  zh-CN: "卖一价"
+  en: "Ask1"
+quote.col.ask_vol:
+  zh-CN: "卖量"
+  en: "AskV"
+quote.col.volume:
+  zh-CN: "成交量"
+  en: "Volume"
+quote.col.open_interest:
+  zh-CN: "持仓量"
+  en: "OI"
+quote.col.limits:
+  zh-CN: "涨停 / 跌停"
+  en: "Up / Dn Limit"
+
+depth.title:
+  zh-CN: "五档盘口"
+  en: "5-LEVEL DEPTH"
+depth.empty:
+  zh-CN: "请选择合约以查看五档盘口"
+  en: "Select a contract to inspect 5-level depth"
+depth.ask_level:
+  zh-CN: "卖%{level}"
+  en: "Ask %{level}"
+depth.bid_level:
+  zh-CN: "买%{level}"
+  en: "Bid %{level}"
+depth.spread:
+  zh-CN: "价差 %{spread}"
+  en: "Spread %{spread}"

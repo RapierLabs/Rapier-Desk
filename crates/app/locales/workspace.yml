@@ -1,0 +1,47 @@
+_version: 2
+
+workspace.mode_sim:
+  zh-CN: "仿真"
+  en: "SIM"
+workspace.mode_live:
+  zh-CN: "实盘"
+  en: "LIVE"
+workspace.equity:
+  zh-CN: "动态权益"
+  en: "Equity"
+workspace.available:
+  zh-CN: "可用资金"
+  en: "Available"
+workspace.margin:
+  zh-CN: "占用保证金"
+  en: "Margin"
+workspace.frozen:
+  zh-CN: "冻结资金"
+  en: "Frozen"
+workspace.realized_pnl:
+  zh-CN: "平仓盈亏"
+  en: "Realized"
+workspace.unrealized_pnl:
+  zh-CN: "持仓盈亏"
+  en: "Unrealized"
+workspace.commission:
+  zh-CN: "手续费"
+  en: "Fee"
+workspace.risk_ratio:
+  zh-CN: "风险度"
+  en: "Risk"
+workspace.trading_day_short:
+  zh-CN: "交易日 %{day}"
+  en: "TD %{day}"
+workspace.refresh_account:
+  zh-CN: "刷新资金"
+  en: "Refresh"
+workspace.logout:
+  zh-CN: "退出"
+  en: "Logout"
+workspace.status.shortcuts:
+  zh-CN: "F1 买多 · F2 卖空 · Esc 取消确认 · 1-5 切换面板"
+  en: "F1 Buy · F2 Sell · Esc Clear · 1-5 Tabs"
+workspace.status.ticks_flush:
+  zh-CN: "行情: %{ticks} · %{ms}ms 刷新"
+  en: "Ticks: %{ticks} · %{ms}ms UI Flush"

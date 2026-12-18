@@ -1,0 +1,117 @@
+_version: 2
+
+common.app_name:
+  zh-CN: "RAPIER DESK"
+  en: "RAPIER DESK"
+common.theme_dark:
+  zh-CN: "深色"
+  en: "Dark"
+common.theme_light:
+  zh-CN: "浅色"
+  en: "Light"
+common.locale_zh:
+  zh-CN: "中文"
+  en: "中文"
+common.locale_en:
+  zh-CN: "EN"
+  en: "EN"
+common.yes:
+  zh-CN: "确认"
+  en: "YES"
+common.no:
+  zh-CN: "取消"
+  en: "NO"
+common.cancel:
+  zh-CN: "取消"
+  en: "Cancel"
+common.confirm:
+  zh-CN: "确认"
+  en: "Confirm"
+common.on:
+  zh-CN: "开"
+  en: "ON"
+common.off:
+  zh-CN: "关"
+  en: "OFF"
+common.ready:
+  zh-CN: "就绪"
+  en: "Ready"
+common.none_placeholder:
+  zh-CN: "--"
+  en: "--"
+
+common.dir.buy:
+  zh-CN: "买入"
+  en: "BUY"
+common.dir.sell:
+  zh-CN: "卖出"
+  en: "SELL"
+common.dir.long:
+  zh-CN: "多"
+  en: "LONG"
+common.dir.short:
+  zh-CN: "空"
+  en: "SHORT"
+
+common.offset.auto:
+  zh-CN: "自动"
+  en: "Auto"
+common.offset.open:
+  zh-CN: "开仓"
+  en: "Open"
+common.offset.close:
+  zh-CN: "平仓"
+  en: "Close"
+common.offset.close_today:
+  zh-CN: "平今"
+  en: "CloseTd"
+common.offset.close_yesterday:
+  zh-CN: "平昨"
+  en: "CloseYd"
+
+common.phase.disconnected:
+  zh-CN: "未连接"
+  en: "DISCONNECTED"
+common.phase.connecting:
+  zh-CN: "连接中"
+  en: "CONNECTING"
+common.phase.authenticating:
+  zh-CN: "认证中"
+  en: "AUTHENTICATING"
+common.phase.logging_in:
+  zh-CN: "登录中"
+  en: "LOGGING IN"
+common.phase.password_change:
+  zh-CN: "需修改密码"
+  en: "PASSWORD CHANGE"
+common.phase.settlement_pending:
+  zh-CN: "待确认结算单"
+  en: "SETTLEMENT PENDING"
+common.phase.ready:
+  zh-CN: "已连接"
+  en: "CONNECTED"
+
+common.order_status.pending_submit:
+  zh-CN: "待报"
+  en: "Pending"
+common.order_status.accepted:
+  zh-CN: "已报"
+  en: "Working"
+common.order_status.part_traded_queueing:
+  zh-CN: "部成排队"
+  en: "Partial"
+common.order_status.part_traded_not_queueing:
+  zh-CN: "部成撤单"
+  en: "PartCancel"
+common.order_status.all_traded:
+  zh-CN: "全成"
+  en: "Filled"
+common.order_status.canceled:
+  zh-CN: "已撤"
+  en: "Cancelled"
+common.order_status.rejected:
+  zh-CN: "废单"
+  en: "Rejected"
+common.order_status.unknown:
+  zh-CN: "未知"
+  en: "Unknown"

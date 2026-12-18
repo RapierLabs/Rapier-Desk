@@ -1,0 +1,112 @@
+_version: 2
+
+login.title:
+  zh-CN: "RAPIER DESK"
+  en: "RAPIER DESK"
+login.subtitle:
+  zh-CN: "原生 Rust + GPUI Kit 期货交易终端 · 直连上期 CTP"
+  en: "Native Rust + GPUI Kit Futures Terminal · Direct SFIT CTP"
+login.badge:
+  zh-CN: "BSL 1.1 · MVP"
+  en: "BSL 1.1 · MVP"
+
+login.user_id:
+  zh-CN: "用户名 / 资金账号 *"
+  en: "User ID / Account *"
+login.user_id_placeholder:
+  zh-CN: "请输入资金账号"
+  en: "Enter investor account ID"
+login.password:
+  zh-CN: "交易密码 *"
+  en: "Password *"
+login.password_placeholder:
+  zh-CN: "请输入交易密码"
+  en: "Enter trading password"
+login.auth_code:
+  zh-CN: "授权码 (AuthCode) *"
+  en: "AuthCode *"
+login.auth_code_placeholder:
+  zh-CN: "请输入期货公司授权码"
+  en: "Enter broker AuthCode"
+login.app_id:
+  zh-CN: "AppID (穿透式监管)"
+  en: "AppID (Regulatory)"
+login.app_id_placeholder:
+  zh-CN: "例如 client_rapier_1.0"
+  en: "e.g. client_rapier_1.0"
+
+login.broker_label:
+  zh-CN: "期货公司 (共 %{count} 项)"
+  en: "Broker (%{count} total)"
+login.broker_placeholder:
+  zh-CN: "请选择期货公司"
+  en: "Select a broker"
+login.broker_search_placeholder:
+  zh-CN: "搜索期货公司 / 拼音 / BrokerID..."
+  en: "Search broker / pinyin / BrokerID..."
+login.server_label:
+  zh-CN: "席位 / 前置"
+  en: "Server / Front"
+login.server_placeholder:
+  zh-CN: "默认前置"
+  en: "Default Front"
+login.server_default:
+  zh-CN: "默认前置"
+  en: "Default Front"
+login.server_numbered:
+  zh-CN: "前置 %{index}"
+  en: "Front %{index}"
+login.server_summary_multi:
+  zh-CN: "%{first} 等%{count}席位"
+  en: "%{first} (%{count} fronts)"
+login.fronts_preview:
+  zh-CN: "交易: %{td}  |  行情: %{md}"
+  en: "TD: %{td}  |  MD: %{md}"
+
+login.brokers_xml_label:
+  zh-CN: "broker.xml 路径 (后续切换至云端自动更新)"
+  en: "broker.xml path (cloud sync planned)"
+login.brokers_xml_placeholder:
+  zh-CN: "assets/broker.xml"
+  en: "assets/broker.xml"
+login.reload_brokers:
+  zh-CN: "重新加载"
+  en: "Reload"
+login.connect_btn:
+  zh-CN: "登录并认证"
+  en: "Connect & Authenticate"
+login.sim_btn:
+  zh-CN: "离线仿真体验"
+  en: "Offline Simulation"
+
+login.pwd_modal.title:
+  zh-CN: "修改交易密码"
+  en: "Password Change Required"
+login.pwd_modal.new_password:
+  zh-CN: "新密码 (至少 6 位)"
+  en: "New Password (min 6 chars)"
+login.pwd_modal.new_password_placeholder:
+  zh-CN: "请输入新密码 (至少 6 位)"
+  en: "Enter new password (min 6 chars)"
+login.pwd_modal.cancel:
+  zh-CN: "取消"
+  en: "Cancel"
+login.pwd_modal.submit:
+  zh-CN: "确认修改密码"
+  en: "Update Password"
+
+login.settlement.title:
+  zh-CN: "结算单确认"
+  en: "Settlement Statement Confirmation"
+login.settlement.trading_day:
+  zh-CN: "交易日: %{day}"
+  en: "TradingDay: %{day}"
+login.settlement.locked_hint:
+  zh-CN: "确认结算单后方可进行报单交易。"
+  en: "Order entry remains locked until settlement is confirmed."
+login.settlement.disconnect:
+  zh-CN: "断开连接"
+  en: "Disconnect"
+login.settlement.confirm:
+  zh-CN: "确认结算单并进入交易"
+  en: "Confirm Settlement & Trade"
