@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-test-clippy:
+    name: Build, Test & Clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux system dependencies for GPUI & CTP
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            cmake \
+            clang \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libvulkan-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libwayland-dev \
+            libasound2-dev \
+            libssl-dev
+
+      - name: Configure CTP native library search paths
+        shell: bash
+        run: |
+          case "${RUNNER_OS}" in
+            macOS)
+              echo "DYLD_FRAMEWORK_PATH=${GITHUB_WORKSPACE}/vendor/macos" >> "${GITHUB_ENV}"
+              ;;
+            Linux)
+              echo "LD_LIBRARY_PATH=${GITHUB_WORKSPACE}/vendor/linux-x86_64:${LD_LIBRARY_PATH:-}" >> "${GITHUB_ENV}"
+              ;;
+            Windows)
+              echo "${GITHUB_WORKSPACE}\\vendor\\windows-x86_64" >> "${GITHUB_PATH}"
+              ;;
+          esac
+
+      - name: Run workspace clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace
