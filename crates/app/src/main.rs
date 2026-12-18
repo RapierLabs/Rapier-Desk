@@ -5,9 +5,28 @@ mod ui;
 
 rust_i18n::i18n!("locales", fallback = "zh-CN");
 
-use rapier_core::{AppConfig, AppConfigStore, default_app_data_dir};
+use rapier_core::{
+    AppConfig, AppConfigStore, LocalePreference, ThemePreference, default_app_data_dir,
+};
 
 use crate::engine::types::EngineCommand;
+
+fn apply_cli_overrides(config: &mut AppConfig, args: &[String]) {
+    if let Some(pos) = args.iter().position(|a| a == "--theme")
+        && let Some(val) = args.get(pos + 1)
+    {
+        match val.trim().to_ascii_lowercase().as_str() {
+            "light" => config.theme_mode = ThemePreference::Light,
+            "dark" => config.theme_mode = ThemePreference::Dark,
+            _ => {}
+        }
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--locale")
+        && let Some(val) = args.get(pos + 1)
+    {
+        config.locale = LocalePreference::from_code(val);
+    }
+}
 
 fn main() {
     let _log_guard = logging::init_logging();
@@ -24,10 +43,13 @@ fn main() {
     let auto_login_sim = args.iter().any(|a| a == "--auto-login" || a == "--sim")
         || std::env::var("RAPIER_AUTO_LOGIN").is_ok_and(|v| v == "1" || v == "true");
 
-    let config: AppConfig = default_app_data_dir()
+    let mut config: AppConfig = default_app_data_dir()
         .ok()
         .and_then(|dir| AppConfigStore::new(dir).load_or_default().ok())
         .unwrap_or_default();
+
+    apply_cli_overrides(&mut config, &args);
+    i18n::set_locale(config.locale);
 
     let (cmd_tx, snap_rx) = engine::spawn_engine(config.clone());
 
@@ -43,4 +65,41 @@ fn main() {
     ui::run(cmd_tx.clone(), snap_rx, config, auto_login_sim);
 
     let _ = cmd_tx.send(EngineCommand::Shutdown);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_overrides_apply_theme_and_locale() {
+        let mut cfg = AppConfig::default();
+        let args: Vec<String> = [
+            "rapier-desk",
+            "--theme",
+            "light",
+            "--locale",
+            "en",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        apply_cli_overrides(&mut cfg, &args);
+        assert_eq!(cfg.theme_mode, ThemePreference::Light);
+        assert_eq!(cfg.locale, LocalePreference::En);
+
+        let args_dark: Vec<String> = [
+            "rapier-desk",
+            "--theme",
+            "DARK",
+            "--locale",
+            "zh-CN",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        apply_cli_overrides(&mut cfg, &args_dark);
+        assert_eq!(cfg.theme_mode, ThemePreference::Dark);
+        assert_eq!(cfg.locale, LocalePreference::ZhCn);
+    }
 }

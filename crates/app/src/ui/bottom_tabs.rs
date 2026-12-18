@@ -2,17 +2,18 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use rapier_core::{Direction, OffsetFlag, OrderStatus};
+use rust_i18n::t;
 
-use crate::engine::types::{EngineCommand, order_status_label};
+use crate::engine::types::EngineCommand;
 use crate::ui::theme::{Theme, ThemePalette, format_signed_money};
 use crate::ui::{BottomTab, PendingConfirmAction, RapierDeskApp};
 
 const TABS: &[(BottomTab, &str)] = &[
-    (BottomTab::PositionSummary, "1 持仓汇总"),
-    (BottomTab::PositionDetail, "2 持仓明细"),
-    (BottomTab::WorkingOrders, "3 活动挂单"),
-    (BottomTab::AllOrders, "4 全部委托"),
-    (BottomTab::Trades, "5 成交记录"),
+    (BottomTab::PositionSummary, "tabs.position_summary"),
+    (BottomTab::PositionDetail, "tabs.position_detail"),
+    (BottomTab::WorkingOrders, "tabs.working_orders"),
+    (BottomTab::AllOrders, "tabs.all_orders"),
+    (BottomTab::Trades, "tabs.trades"),
 ];
 
 pub fn render_bottom_tabs(
@@ -37,8 +38,8 @@ pub fn render_bottom_tabs(
             this.active_bottom_tab = BottomTab::from_index(*idx);
             cx.notify();
         }))
-        .children(TABS.iter().enumerate().map(|(idx, &(_, label))| {
-            Tab::new().label(format!("{label} ({})", counts[idx]))
+        .children(TABS.iter().enumerate().map(|(idx, &(_, key))| {
+            Tab::new().label(format!("{} ({})", t!(key), counts[idx]))
         }));
 
     let body = match app.active_bottom_tab {
@@ -72,26 +73,26 @@ fn render_position_summary(
     let row_hover = theme.bg_row_hover;
     let header = table_header(
         &[
-            ("Contract", 86.0, false),
-            ("Exch", 56.0, false),
-            ("Dir", 64.0, false),
-            ("Total", 56.0, true),
-            ("Avail", 56.0, true),
-            ("Today", 56.0, true),
-            ("Yest", 56.0, true),
-            ("Frozen", 56.0, true),
-            ("Avg Open", 82.0, true),
-            ("Last", 82.0, true),
-            ("Unrealized PnL", 112.0, true),
-            ("Margin", 104.0, true),
-            ("Actions", 136.0, true),
+            (t!("tabs.col.contract").into_owned(), 86.0, false),
+            (t!("tabs.col.exchange").into_owned(), 56.0, false),
+            (t!("tabs.col.direction").into_owned(), 64.0, false),
+            (t!("tabs.col.total").into_owned(), 56.0, true),
+            (t!("tabs.col.available").into_owned(), 56.0, true),
+            (t!("tabs.col.today").into_owned(), 56.0, true),
+            (t!("tabs.col.yesterday").into_owned(), 56.0, true),
+            (t!("tabs.col.frozen").into_owned(), 56.0, true),
+            (t!("tabs.col.avg_open").into_owned(), 82.0, true),
+            (t!("tabs.col.last").into_owned(), 82.0, true),
+            (t!("tabs.col.unrealized_pnl").into_owned(), 112.0, true),
+            (t!("tabs.col.margin").into_owned(), 104.0, true),
+            (t!("tabs.col.actions").into_owned(), 136.0, true),
         ],
         theme,
     );
 
     let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
     if app.snapshot.position_summaries.is_empty() {
-        rows = rows.child(empty_row("No open positions", theme));
+        rows = rows.child(empty_row(&t!("tabs.empty.positions"), theme));
     } else {
         for (i, pos) in app.snapshot.position_summaries.iter().enumerate() {
             let inst_close = pos.instrument_id.clone();
@@ -105,9 +106,9 @@ fn render_position_summary(
                 theme.down_green
             };
             let dir_label = if dir == Direction::Buy {
-                "LONG 多"
+                t!("common.dir.long").into_owned()
             } else {
-                "SHORT 空"
+                t!("common.dir.short").into_owned()
             };
 
             rows = rows.child(
@@ -132,7 +133,7 @@ fn render_position_summary(
                     }))
                     .child(cell_left(&pos.instrument_id, 86.0, theme.text_primary, true))
                     .child(cell_left(pos.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_left(dir_label, 64.0, dir_color, true))
+                    .child(cell_left(&dir_label, 64.0, dir_color, true))
                     .child(cell_right(&pos.total_volume.to_string(), 56.0, theme.text_primary, true))
                     .child(cell_right(&avail.to_string(), 56.0, theme.accent_cyan, true))
                     .child(cell_right(&pos.today_volume.to_string(), 56.0, theme.text_secondary, false))
@@ -145,7 +146,7 @@ fn render_position_summary(
                             .iter()
                             .find(|q| q.instrument_id == pos.instrument_id)
                             .map(|q| format!("{:.2}", q.last_price()))
-                            .unwrap_or_else(|| "--".to_owned()),
+                            .unwrap_or_else(|| t!("common.none_placeholder").into_owned()),
                         82.0,
                         theme.text_primary,
                         false,
@@ -178,7 +179,7 @@ fn render_position_summary(
                                         this.close_position_one_click(&inst_close, dir, avail);
                                         cx.notify();
                                     }))
-                                    .child("Close"),
+                                    .child(t!("tabs.action.close").into_owned()),
                             )
                             .child(
                                 div()
@@ -197,7 +198,7 @@ fn render_position_summary(
                                         );
                                         cx.notify();
                                     }))
-                                    .child("Rev"),
+                                    .child(t!("tabs.action.reverse").into_owned()),
                             ),
                     ),
             );
@@ -216,23 +217,23 @@ fn render_position_summary(
 fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
     let header = table_header(
         &[
-            ("Lot ID", 64.0, false),
-            ("Contract", 86.0, false),
-            ("Exch", 56.0, false),
-            ("Dir", 64.0, false),
-            ("Type", 84.0, false),
-            ("Open Date", 90.0, false),
-            ("Volume", 64.0, true),
-            ("Open Price", 90.0, true),
-            ("Last Price", 90.0, true),
-            ("Unrealized PnL", 120.0, true),
+            (t!("tabs.col.lot_id").into_owned(), 64.0, false),
+            (t!("tabs.col.contract").into_owned(), 86.0, false),
+            (t!("tabs.col.exchange").into_owned(), 56.0, false),
+            (t!("tabs.col.direction").into_owned(), 64.0, false),
+            (t!("tabs.col.type").into_owned(), 84.0, false),
+            (t!("tabs.col.open_date").into_owned(), 90.0, false),
+            (t!("tabs.col.volume").into_owned(), 64.0, true),
+            (t!("tabs.col.open_price").into_owned(), 90.0, true),
+            (t!("tabs.col.last_price").into_owned(), 90.0, true),
+            (t!("tabs.col.unrealized_pnl").into_owned(), 120.0, true),
         ],
         theme,
     );
 
     let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
     if app.snapshot.position_details.is_empty() {
-        rows = rows.child(empty_row("No position detail lots", theme));
+        rows = rows.child(empty_row(&t!("tabs.empty.position_details"), theme));
     } else {
         for (i, d) in app.snapshot.position_details.iter().enumerate() {
             let is_today = d.is_today();
@@ -242,16 +243,16 @@ fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyEleme
                 .iter()
                 .find(|q| q.instrument_id == d.instrument_id)
                 .map(|q| format!("{:.2}", q.last_price()))
-                .unwrap_or_else(|| "--".to_owned());
+                .unwrap_or_else(|| t!("common.none_placeholder").into_owned());
             let dir_color = if d.direction == Direction::Buy {
                 theme.up_red
             } else {
                 theme.down_green
             };
             let dir_label = if d.direction == Direction::Buy {
-                "LONG 多"
+                t!("common.dir.long").into_owned()
             } else {
-                "SHORT 空"
+                t!("common.dir.short").into_owned()
             };
             rows = rows.child(
                 div()
@@ -270,7 +271,7 @@ fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyEleme
                     .child(cell_left(&d.trade_id, 64.0, theme.text_muted, false))
                     .child(cell_left(&d.instrument_id, 86.0, theme.text_primary, true))
                     .child(cell_left(d.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_left(dir_label, 64.0, dir_color, true))
+                    .child(cell_left(&dir_label, 64.0, dir_color, true))
                     .child(
                         div()
                             .w(px(84.0))
@@ -289,7 +290,11 @@ fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyEleme
                                     } else {
                                         theme.accent_amber
                                     })
-                                    .child(if is_today { "Today 今仓" } else { "Yest 昨仓" }),
+                                    .child(if is_today {
+                                        t!("tabs.badge.today").into_owned()
+                                    } else {
+                                        t!("tabs.badge.yesterday").into_owned()
+                                    }),
                             ),
                     )
                     .child(cell_left(&d.open_date, 90.0, theme.text_secondary, false))
@@ -322,23 +327,23 @@ fn render_working_orders(
 ) -> AnyElement {
     let header = table_header(
         &[
-            ("OrderRef", 84.0, false),
-            ("Contract", 84.0, false),
-            ("Exch", 56.0, false),
-            ("Dir", 54.0, false),
-            ("Offset", 78.0, false),
-            ("Limit Price", 86.0, true),
-            ("Traded / Orig", 88.0, true),
-            ("Status", 84.0, false),
-            ("Time", 76.0, false),
-            ("Action", 80.0, true),
+            (t!("tabs.col.order_ref").into_owned(), 84.0, false),
+            (t!("tabs.col.contract").into_owned(), 84.0, false),
+            (t!("tabs.col.exchange").into_owned(), 56.0, false),
+            (t!("tabs.col.direction").into_owned(), 54.0, false),
+            (t!("tabs.col.offset").into_owned(), 78.0, false),
+            (t!("tabs.col.limit_price").into_owned(), 86.0, true),
+            (t!("tabs.col.traded_orig").into_owned(), 88.0, true),
+            (t!("tabs.col.status").into_owned(), 84.0, false),
+            (t!("tabs.col.time").into_owned(), 76.0, false),
+            (t!("tabs.col.action").into_owned(), 80.0, true),
         ],
         theme,
     );
 
     let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
     if app.snapshot.active_orders.is_empty() {
-        rows = rows.child(empty_row("No active working orders", theme));
+        rows = rows.child(empty_row(&t!("tabs.empty.working_orders"), theme));
     } else {
         for (i, ord) in app.snapshot.active_orders.iter().enumerate() {
             let order_ref = ord.order_ref.clone();
@@ -347,6 +352,13 @@ fn render_working_orders(
             } else {
                 theme.down_green
             };
+            let dir_label = if ord.direction == Direction::Buy {
+                t!("common.dir.buy").into_owned()
+            } else {
+                t!("common.dir.sell").into_owned()
+            };
+            let offset_text = offset_label(ord.offset);
+            let status_text = localized_order_status(ord.status);
             rows = rows.child(
                 div()
                     .flex()
@@ -364,13 +376,8 @@ fn render_working_orders(
                     .child(cell_left(&ord.order_ref, 84.0, theme.text_muted, false))
                     .child(cell_left(&ord.instrument_id, 84.0, theme.text_primary, true))
                     .child(cell_left(ord.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_left(
-                        if ord.direction == Direction::Buy { "BUY" } else { "SELL" },
-                        54.0,
-                        dir_color,
-                        true,
-                    ))
-                    .child(cell_left(offset_label(ord.offset), 78.0, theme.text_secondary, false))
+                    .child(cell_left(&dir_label, 54.0, dir_color, true))
+                    .child(cell_left(&offset_text, 78.0, theme.text_secondary, false))
                     .child(cell_right(&format!("{:.2}", ord.limit_price()), 86.0, theme.text_primary, true))
                     .child(cell_right(
                         &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
@@ -378,7 +385,7 @@ fn render_working_orders(
                         theme.text_secondary,
                         false,
                     ))
-                    .child(cell_left(order_status_label(ord.status), 84.0, theme.accent_amber, true))
+                    .child(cell_left(&status_text, 84.0, theme.accent_amber, true))
                     .child(cell_left(&ord.insert_time, 76.0, theme.text_muted, false))
                     .child(
                         div()
@@ -403,7 +410,7 @@ fn render_working_orders(
                                         });
                                         cx.notify();
                                     }))
-                                    .child("Cancel"),
+                                    .child(t!("tabs.action.cancel").into_owned()),
                             ),
                     ),
             );
@@ -422,22 +429,22 @@ fn render_working_orders(
 fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
     let header = table_header(
         &[
-            ("OrderRef", 84.0, false),
-            ("Contract", 84.0, false),
-            ("Dir", 54.0, false),
-            ("Offset", 78.0, false),
-            ("Limit Price", 86.0, true),
-            ("Traded / Orig", 88.0, true),
-            ("Status", 80.0, false),
-            ("Time", 76.0, false),
-            ("Message", 280.0, false),
+            (t!("tabs.col.order_ref").into_owned(), 84.0, false),
+            (t!("tabs.col.contract").into_owned(), 84.0, false),
+            (t!("tabs.col.direction").into_owned(), 54.0, false),
+            (t!("tabs.col.offset").into_owned(), 78.0, false),
+            (t!("tabs.col.limit_price").into_owned(), 86.0, true),
+            (t!("tabs.col.traded_orig").into_owned(), 88.0, true),
+            (t!("tabs.col.status").into_owned(), 80.0, false),
+            (t!("tabs.col.time").into_owned(), 76.0, false),
+            (t!("tabs.col.message").into_owned(), 280.0, false),
         ],
         theme,
     );
 
     let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
     if app.snapshot.all_orders.is_empty() {
-        rows = rows.child(empty_row("No orders submitted in this session", theme));
+        rows = rows.child(empty_row(&t!("tabs.empty.all_orders"), theme));
     } else {
         for (i, ord) in app.snapshot.all_orders.iter().take(8).enumerate() {
             let status_color = match ord.status {
@@ -448,6 +455,13 @@ fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
                 OrderStatus::Canceled | OrderStatus::PartTradedNotQueueing => theme.text_muted,
                 OrderStatus::Rejected | OrderStatus::Unknown => theme.up_red,
             };
+            let dir_label = if ord.direction == Direction::Buy {
+                t!("common.dir.buy").into_owned()
+            } else {
+                t!("common.dir.sell").into_owned()
+            };
+            let offset_text = offset_label(ord.offset);
+            let status_text = localized_order_status(ord.status);
             rows = rows.child(
                 div()
                     .flex()
@@ -465,7 +479,7 @@ fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
                     .child(cell_left(&ord.order_ref, 84.0, theme.text_muted, false))
                     .child(cell_left(&ord.instrument_id, 84.0, theme.text_primary, true))
                     .child(cell_left(
-                        if ord.direction == Direction::Buy { "BUY" } else { "SELL" },
+                        &dir_label,
                         54.0,
                         if ord.direction == Direction::Buy {
                             theme.up_red
@@ -474,7 +488,7 @@ fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
                         },
                         true,
                     ))
-                    .child(cell_left(offset_label(ord.offset), 78.0, theme.text_secondary, false))
+                    .child(cell_left(&offset_text, 78.0, theme.text_secondary, false))
                     .child(cell_right(&format!("{:.2}", ord.limit_price()), 86.0, theme.text_primary, false))
                     .child(cell_right(
                         &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
@@ -482,7 +496,7 @@ fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
                         theme.text_secondary,
                         false,
                     ))
-                    .child(cell_left(order_status_label(ord.status), 80.0, status_color, true))
+                    .child(cell_left(&status_text, 80.0, status_color, true))
                     .child(cell_left(&ord.insert_time, 76.0, theme.text_muted, false))
                     .child(cell_left(&ord.status_msg, 280.0, theme.text_secondary, false)),
             );
@@ -501,25 +515,31 @@ fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
 fn render_trades(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
     let header = table_header(
         &[
-            ("Trade ID", 86.0, false),
-            ("OrderRef", 84.0, false),
-            ("Contract", 84.0, false),
-            ("Exch", 56.0, false),
-            ("Dir", 54.0, false),
-            ("Offset", 78.0, false),
-            ("Fill Price", 90.0, true),
-            ("Volume", 64.0, true),
-            ("Date", 84.0, true),
-            ("Time (CST)", 84.0, true),
+            (t!("tabs.col.trade_id").into_owned(), 86.0, false),
+            (t!("tabs.col.order_ref").into_owned(), 84.0, false),
+            (t!("tabs.col.contract").into_owned(), 84.0, false),
+            (t!("tabs.col.exchange").into_owned(), 56.0, false),
+            (t!("tabs.col.direction").into_owned(), 54.0, false),
+            (t!("tabs.col.offset").into_owned(), 78.0, false),
+            (t!("tabs.col.fill_price").into_owned(), 90.0, true),
+            (t!("tabs.col.volume").into_owned(), 64.0, true),
+            (t!("tabs.col.date").into_owned(), 84.0, true),
+            (t!("tabs.col.time_cst").into_owned(), 84.0, true),
         ],
         theme,
     );
 
     let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
     if app.snapshot.trades.is_empty() {
-        rows = rows.child(empty_row("No executed trades yet", theme));
+        rows = rows.child(empty_row(&t!("tabs.empty.trades"), theme));
     } else {
-        for (i, t) in app.snapshot.trades.iter().take(8).enumerate() {
+        for (i, tr) in app.snapshot.trades.iter().take(8).enumerate() {
+            let dir_label = if tr.direction == Direction::Buy {
+                t!("common.dir.buy").into_owned()
+            } else {
+                t!("common.dir.sell").into_owned()
+            };
+            let offset_text = offset_label(tr.offset);
             rows = rows.child(
                 div()
                     .flex()
@@ -534,25 +554,25 @@ fn render_trades(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
                     .border_b_1()
                     .border_color(theme.border)
                     .text_xs()
-                    .child(cell_left(&t.trade_id, 86.0, theme.accent_cyan, false))
-                    .child(cell_left(&t.order_ref, 84.0, theme.text_muted, false))
-                    .child(cell_left(&t.instrument_id, 84.0, theme.text_primary, true))
-                    .child(cell_left(t.exchange.as_code(), 56.0, theme.text_muted, false))
+                    .child(cell_left(&tr.trade_id, 86.0, theme.accent_cyan, false))
+                    .child(cell_left(&tr.order_ref, 84.0, theme.text_muted, false))
+                    .child(cell_left(&tr.instrument_id, 84.0, theme.text_primary, true))
+                    .child(cell_left(tr.exchange.as_code(), 56.0, theme.text_muted, false))
                     .child(cell_left(
-                        if t.direction == Direction::Buy { "BUY" } else { "SELL" },
+                        &dir_label,
                         54.0,
-                        if t.direction == Direction::Buy {
+                        if tr.direction == Direction::Buy {
                             theme.up_red
                         } else {
                             theme.down_green
                         },
                         true,
                     ))
-                    .child(cell_left(offset_label(t.offset), 78.0, theme.text_secondary, false))
-                    .child(cell_right(&format!("{:.2}", t.price), 90.0, theme.text_primary, true))
-                    .child(cell_right(&t.volume.to_string(), 64.0, theme.text_primary, true))
-                    .child(cell_right(&t.trade_date, 84.0, theme.text_muted, false))
-                    .child(cell_right(&t.trade_time, 84.0, theme.text_secondary, false)),
+                    .child(cell_left(&offset_text, 78.0, theme.text_secondary, false))
+                    .child(cell_right(&format!("{:.2}", tr.price), 90.0, theme.text_primary, true))
+                    .child(cell_right(&tr.volume.to_string(), 64.0, theme.text_primary, true))
+                    .child(cell_right(&tr.trade_date, 84.0, theme.text_muted, false))
+                    .child(cell_right(&tr.trade_time, 84.0, theme.text_secondary, false)),
             );
         }
     }
@@ -566,7 +586,7 @@ fn render_trades(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
         .into_any_element()
 }
 
-fn table_header(cols: &[(&str, f32, bool)], theme: &ThemePalette) -> AnyElement {
+fn table_header(cols: &[(String, f32, bool)], theme: &ThemePalette) -> AnyElement {
     let mut row = div()
         .flex()
         .items_center()
@@ -579,12 +599,12 @@ fn table_header(cols: &[(&str, f32, bool)], theme: &ThemePalette) -> AnyElement 
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text_muted);
 
-    for &(label, w, right) in cols {
-        let mut cell = div().w(px(w)).flex().items_center();
-        if right {
+    for (label, w, right) in cols {
+        let mut cell = div().w(px(*w)).flex().items_center();
+        if *right {
             cell = cell.justify_end();
         }
-        row = row.child(cell.child(label.to_owned()));
+        row = row.child(cell.child(label.clone()));
     }
     row.into_any_element()
 }
@@ -631,11 +651,28 @@ fn empty_row(msg: &str, theme: &ThemePalette) -> AnyElement {
         .into_any_element()
 }
 
-fn offset_label(offset: OffsetFlag) -> &'static str {
+fn offset_label(offset: OffsetFlag) -> String {
     match offset {
-        OffsetFlag::Open => "Open 开仓",
-        OffsetFlag::Close => "Close 平仓",
-        OffsetFlag::CloseToday => "CloseTd 平今",
-        OffsetFlag::CloseYesterday => "CloseYd 平昨",
+        OffsetFlag::Open => t!("common.offset.open").into_owned(),
+        OffsetFlag::Close => t!("common.offset.close").into_owned(),
+        OffsetFlag::CloseToday => t!("common.offset.close_today").into_owned(),
+        OffsetFlag::CloseYesterday => t!("common.offset.close_yesterday").into_owned(),
+    }
+}
+
+fn localized_order_status(status: OrderStatus) -> String {
+    match status {
+        OrderStatus::PendingSubmit => t!("common.order_status.pending_submit").into_owned(),
+        OrderStatus::Accepted => t!("common.order_status.accepted").into_owned(),
+        OrderStatus::PartTradedQueueing => {
+            t!("common.order_status.part_traded_queueing").into_owned()
+        }
+        OrderStatus::PartTradedNotQueueing => {
+            t!("common.order_status.part_traded_not_queueing").into_owned()
+        }
+        OrderStatus::AllTraded => t!("common.order_status.all_traded").into_owned(),
+        OrderStatus::Canceled => t!("common.order_status.canceled").into_owned(),
+        OrderStatus::Rejected => t!("common.order_status.rejected").into_owned(),
+        OrderStatus::Unknown => t!("common.order_status.unknown").into_owned(),
     }
 }

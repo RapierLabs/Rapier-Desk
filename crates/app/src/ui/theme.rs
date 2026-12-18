@@ -1,6 +1,8 @@
 use std::cell::Cell;
 
 use gpui::{Hsla, Rgba, rgb, rgba};
+use gpui_kit::component::theme::ThemeMode;
+use rapier_core::ThemePreference;
 
 thread_local! {
     static DARK_MODE: Cell<bool> = const { Cell::new(true) };
@@ -204,6 +206,25 @@ impl Theme {
 
     pub fn set_dark(is_dark: bool) {
         DARK_MODE.with(|mode| mode.set(is_dark));
+    }
+
+    pub fn set_preference(pref: ThemePreference) {
+        Self::set_dark(matches!(pref, ThemePreference::Dark));
+    }
+
+    pub fn preference() -> ThemePreference {
+        if Self::is_dark() {
+            ThemePreference::Dark
+        } else {
+            ThemePreference::Light
+        }
+    }
+
+    pub fn kit_mode(pref: ThemePreference) -> ThemeMode {
+        match pref {
+            ThemePreference::Dark => ThemeMode::Dark,
+            ThemePreference::Light => ThemeMode::Light,
+        }
     }
 
     // Surfaces

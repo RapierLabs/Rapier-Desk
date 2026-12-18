@@ -16,15 +16,20 @@ use gpui::{
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
-use gpui_kit::component::theme::{Theme as KitTheme, ThemeMode};
-use rapier_core::{AppConfig, BrokerConfig, Direction, Exchange, Instrument};
+use gpui_kit::component::theme::Theme as KitTheme;
+use rapier_core::{
+    AppConfig, BrokerConfig, Direction, Exchange, Instrument, LocalePreference, ThemePreference,
+};
+use rust_i18n::t;
 
 use crate::engine::brokers::{SIM_BROKER_ID, builtin_simulation_broker, default_brokers_xml_path};
 use crate::engine::types::{
     EngineCommand, LoginCommand, OffsetMode, OrderSubmitCommand, QuoteRow, SessionPhase,
     TicketPricingMode, UiSnapshot,
 };
+use crate::i18n;
 use crate::ui::login::{BrokerOption, ServerOption};
+use crate::ui::theme::Theme;
 
 /// Exchange filter pills on the Quote Board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,10 +103,19 @@ pub enum PendingConfirmAction {
 impl PendingConfirmAction {
     pub fn label(&self) -> String {
         match self {
-            Self::CancelByContract(c) => format!("Cancel all {c} orders"),
-            Self::CancelAll => "Cancel ALL working orders".to_owned(),
-            Self::ReversePosition(c, dir) => format!("Reverse {c} {:?} position", dir),
-            Self::CloseAll => "Close ALL open positions".to_owned(),
+            Self::CancelByContract(c) => {
+                t!("ticket.confirm_cancel_contract", contract = c).into_owned()
+            }
+            Self::CancelAll => t!("ticket.confirm_cancel_all").into_owned(),
+            Self::ReversePosition(c, dir) => {
+                let dir_label = if *dir == Direction::Buy {
+                    t!("common.dir.long")
+                } else {
+                    t!("common.dir.short")
+                };
+                t!("ticket.confirm_reverse", contract = c, dir = dir_label).into_owned()
+            }
+            Self::CloseAll => t!("ticket.confirm_close_all").into_owned(),
         }
     }
 }
@@ -207,24 +221,28 @@ impl RapierDeskApp {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
 
-        let user_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("请输入资金账号"));
+        let user_id_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("login.user_id_placeholder").into_owned())
+        });
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("请输入交易密码")
+                .placeholder(t!("login.password_placeholder").into_owned())
                 .masked(true)
         });
-        let auth_code_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("请输入期货公司授权码"));
-        let app_id_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("例如 client_rapier_1.0"));
+        let auth_code_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("login.auth_code_placeholder").into_owned())
+        });
+        let app_id_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("login.app_id_placeholder").into_owned())
+        });
         let brokers_xml_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("assets/broker.xml")
+                .placeholder(t!("login.brokers_xml_placeholder").into_owned())
                 .default_value(default_xml_path)
         });
         let new_password_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("请输入新密码 (至少 6 位)")
+                .placeholder(t!("login.pwd_modal.new_password_placeholder").into_owned())
                 .masked(true)
         });
 
@@ -413,6 +431,61 @@ impl RapierDeskApp {
     /// Offload config persistence to the background engine thread (zero sync disk I/O on UI thread).
     pub fn persist_config_async(&self) {
         self.send_cmd(EngineCommand::SaveConfig(self.config.clone()));
+    }
+
+    /// Toggle Dark / Light theme across both Rapier Desk palette and `gpui-kit` controls.
+    pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.theme_mode = match self.config.theme_mode {
+            ThemePreference::Dark => ThemePreference::Light,
+            ThemePreference::Light => ThemePreference::Dark,
+        };
+        Theme::set_preference(self.config.theme_mode);
+        KitTheme::change(Theme::kit_mode(self.config.theme_mode), Some(window), cx);
+        self.persist_config_async();
+        cx.notify();
+    }
+
+    /// Toggle Simplified Chinese (`zh-CN`) / English (`en`) UI locale dynamically.
+    pub fn toggle_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.locale = match self.config.locale {
+            LocalePreference::ZhCn => LocalePreference::En,
+            LocalePreference::En => LocalePreference::ZhCn,
+        };
+        i18n::set_locale(self.config.locale);
+        self.refresh_localized_inputs(window, cx);
+        self.brokers_dirty = true;
+        self.servers_dirty = true;
+        self.persist_config_async();
+        cx.notify();
+    }
+
+    fn refresh_localized_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.user_id_input.update(cx, |s, cx| {
+            s.set_placeholder(t!("login.user_id_placeholder").into_owned(), window, cx);
+        });
+        self.password_input.update(cx, |s, cx| {
+            s.set_placeholder(t!("login.password_placeholder").into_owned(), window, cx);
+        });
+        self.auth_code_input.update(cx, |s, cx| {
+            s.set_placeholder(t!("login.auth_code_placeholder").into_owned(), window, cx);
+        });
+        self.app_id_input.update(cx, |s, cx| {
+            s.set_placeholder(t!("login.app_id_placeholder").into_owned(), window, cx);
+        });
+        self.brokers_xml_input.update(cx, |s, cx| {
+            s.set_placeholder(
+                t!("login.brokers_xml_placeholder").into_owned(),
+                window,
+                cx,
+            );
+        });
+        self.new_password_input.update(cx, |s, cx| {
+            s.set_placeholder(
+                t!("login.pwd_modal.new_password_placeholder").into_owned(),
+                window,
+                cx,
+            );
+        });
     }
 
     pub fn selected_broker(&self) -> BrokerConfig {
@@ -640,7 +713,7 @@ fn build_server_options(servers: &[rapier_core::BrokerServer]) -> Vec<ServerOpti
     if servers.is_empty() {
         return vec![ServerOption {
             index: 0,
-            label: SharedString::from("默认前置"),
+            label: SharedString::from(t!("login.server_default").into_owned()),
         }];
     }
     servers
@@ -648,7 +721,7 @@ fn build_server_options(servers: &[rapier_core::BrokerServer]) -> Vec<ServerOpti
         .enumerate()
         .map(|(i, s)| {
             let label = if s.name.is_empty() {
-                format!("前置 {}", i + 1)
+                t!("login.server_numbered", index = i + 1).into_owned()
             } else {
                 s.name.clone()
             };
@@ -697,7 +770,9 @@ pub fn run(
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
-            KitTheme::change(ThemeMode::Dark, None, cx);
+            i18n::set_locale(config.locale);
+            Theme::set_preference(config.theme_mode);
+            KitTheme::change(Theme::kit_mode(config.theme_mode), None, cx);
 
             let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
             let cmd_tx_win = cmd_tx.clone();
@@ -739,9 +814,13 @@ pub fn capture_screenshot(
         gpui_kit::platform::current_headless_renderer,
     );
 
+    let initial_theme = config.theme_mode;
+    let initial_locale = config.locale;
     cx.update(|cx| {
         gpui_kit::init(cx);
-        KitTheme::change(ThemeMode::Dark, None, cx);
+        i18n::set_locale(initial_locale);
+        Theme::set_preference(initial_theme);
+        KitTheme::change(Theme::kit_mode(initial_theme), None, cx);
     });
 
     let cmd_tx_win = cmd_tx.clone();

@@ -1,9 +1,8 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 use rapier_core::{AutoOffsetPriority, Direction, resolve_order_price, round_to_tick};
+use rust_i18n::t;
 
-use crate::engine::types::{
-    OffsetMode, TicketPricingMode, auto_priority_label, format_price,
-};
+use crate::engine::types::{OffsetMode, TicketPricingMode, format_price};
 use crate::ui::theme::{Theme, ThemePalette};
 use crate::ui::{PendingConfirmAction, RapierDeskApp};
 
@@ -49,9 +48,9 @@ pub fn render_order_ticket(
                 &q.tick,
             )
             .map(|t| format_price(inst.ticks_to_price(t), inst.price_tick))
-            .unwrap_or_else(|_| "--".to_owned())
+            .unwrap_or_else(|_| t!("common.none_placeholder").into_owned())
         }
-        _ => "--".to_owned(),
+        _ => t!("common.none_placeholder").into_owned(),
     };
 
     let header = div()
@@ -73,7 +72,7 @@ pub fn render_order_ticket(
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_secondary)
-                        .child("ORDER TICKET 下单板"),
+                        .child(t!("ticket.title").into_owned()),
                 )
                 .when(is_shfe_ine, |el| {
                     el.child(
@@ -85,7 +84,7 @@ pub fn render_order_ticket(
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.accent_amber)
-                            .child("TD/YD"),
+                            .child(t!("ticket.td_yd_badge").into_owned()),
                     )
                 }),
         )
@@ -96,14 +95,15 @@ pub fn render_order_ticket(
                 .child(
                     quote
                         .map(|q| {
-                            format!(
-                                "{} · Tick {} · x{}",
-                                q.exchange.as_code(),
-                                q.price_tick,
-                                q.volume_multiple
+                            t!(
+                                "ticket.contract_meta",
+                                exch = q.exchange.as_code(),
+                                tick = q.price_tick,
+                                mult = q.volume_multiple
                             )
+                            .into_owned()
                         })
-                        .unwrap_or_else(|| "No Contract".to_owned()),
+                        .unwrap_or_else(|| t!("ticket.no_contract").into_owned()),
                 ),
         );
 
@@ -155,7 +155,7 @@ pub fn render_order_ticket(
                     this.ticket_direction = Direction::Buy;
                     cx.notify();
                 }))
-                .child("BUY 买多 (F1)"),
+                .child(t!("ticket.buy").into_owned()),
         )
         .child(
             div()
@@ -190,7 +190,7 @@ pub fn render_order_ticket(
                     this.ticket_direction = Direction::Sell;
                     cx.notify();
                 }))
-                .child("SELL 卖空 (F2)"),
+                .child(t!("ticket.sell").into_owned()),
         );
 
     // Offset Mode Selector
@@ -239,7 +239,7 @@ pub fn render_order_ticket(
                     this.ticket_offset = mode;
                     cx.notify();
                 }))
-                .child(mode.label()),
+                .child(offset_mode_label(mode)),
         );
     }
 
@@ -253,7 +253,7 @@ pub fn render_order_ticket(
         .child(
             div()
                 .text_color(theme.text_muted)
-                .child("SHFE/INE Auto Priority"),
+                .child(t!("ticket.auto_priority_label").into_owned()),
         )
         .child(
             div()
@@ -279,7 +279,7 @@ pub fn render_order_ticket(
                     this.persist_config_async();
                     cx.notify();
                 }))
-                .child(auto_priority_label(app.config.auto_offset_priority)),
+                .child(priority_label(app.config.auto_offset_priority)),
         );
 
     // Pricing Mode Selector
@@ -329,7 +329,7 @@ pub fn render_order_ticket(
                     }
                     cx.notify();
                 }))
-                .child(mode.short_cn()),
+                .child(pricing_mode_label(mode)),
         );
     }
 
@@ -348,7 +348,7 @@ pub fn render_order_ticket(
                     div()
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child("Price"),
+                        .child(t!("ticket.price").into_owned()),
                 )
                 .child(
                     div()
@@ -434,7 +434,7 @@ pub fn render_order_ticket(
                     div()
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child("Slip"),
+                        .child(t!("ticket.slippage").into_owned()),
                 )
                 .child(
                     div()
@@ -513,7 +513,7 @@ pub fn render_order_ticket(
                     div()
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child("Lots"),
+                        .child(t!("ticket.lots").into_owned()),
                 )
                 .child(
                     div()
@@ -612,21 +612,34 @@ pub fn render_order_ticket(
                         .ml(px(2.0))
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child(format!("Max {}", app.config.max_order_volume)),
+                        .child(
+                            t!("ticket.max_lots", max = app.config.max_order_volume).into_owned(),
+                        ),
                 ),
         );
 
     // Primary Submit Button with local Pending double-click guard
     let submit_label = if is_pending {
-        "PENDING... 委托中".to_owned()
+        t!("ticket.pending").into_owned()
     } else {
-        let dir_text = if is_buy { "BUY 买入" } else { "SELL 卖出" };
-        format!(
-            "{dir_text} {} x{} ({})",
-            app.selected_instrument,
-            app.ticket_volume,
-            app.ticket_offset.label()
-        )
+        let offset = offset_mode_label(app.ticket_offset);
+        if is_buy {
+            t!(
+                "ticket.submit_buy",
+                instrument = &app.selected_instrument,
+                volume = app.ticket_volume,
+                offset = offset
+            )
+            .into_owned()
+        } else {
+            t!(
+                "ticket.submit_sell",
+                instrument = &app.selected_instrument,
+                volume = app.ticket_volume,
+                offset = offset
+            )
+            .into_owned()
+        }
     };
 
     let submit_hover = if is_pending {
@@ -680,7 +693,7 @@ pub fn render_order_ticket(
         .gap(px(4.0))
         .child(quick_btn(
             "qa-cancel-contract",
-            "Cancel Contract",
+            t!("ticket.cancel_contract").into_owned(),
             theme.bg_input,
             theme.text_secondary,
             &theme,
@@ -693,7 +706,7 @@ pub fn render_order_ticket(
         ))
         .child(quick_btn(
             "qa-cancel-all",
-            "Cancel All 全撤",
+            t!("ticket.cancel_all").into_owned(),
             theme.bg_input,
             theme.accent_amber,
             &theme,
@@ -708,7 +721,7 @@ pub fn render_order_ticket(
         .gap(px(4.0))
         .child(quick_btn(
             "qa-reverse",
-            "Reverse 反手",
+            t!("ticket.reverse").into_owned(),
             theme.bg_input,
             theme.accent_cyan,
             &theme,
@@ -719,7 +732,7 @@ pub fn render_order_ticket(
         ))
         .child(quick_btn(
             "qa-close-all",
-            "Close All 全平",
+            t!("ticket.close_all").into_owned(),
             theme.up_red_bg,
             theme.up_red,
             &theme,
@@ -737,7 +750,7 @@ pub fn render_order_ticket(
         .child(
             div()
                 .text_color(theme.text_muted)
-                .child("Double-Confirm Guard"),
+                .child(t!("ticket.double_confirm_guard").into_owned()),
         )
         .child(
             div()
@@ -768,9 +781,9 @@ pub fn render_order_ticket(
                     cx.notify();
                 }))
                 .child(if app.config.confirm_quick_actions {
-                    "ON"
+                    t!("common.on").into_owned()
                 } else {
-                    "OFF"
+                    t!("common.off").into_owned()
                 }),
         );
 
@@ -791,7 +804,7 @@ pub fn render_order_ticket(
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.accent_amber)
-                    .child(format!("Confirm: {}?", action.label())),
+                    .child(t!("ticket.confirm_prompt", action = action.label()).into_owned()),
             )
             .child(
                 div()
@@ -813,7 +826,7 @@ pub fn render_order_ticket(
                                 this.execute_pending_confirm();
                                 cx.notify();
                             }))
-                            .child("YES"),
+                            .child(t!("common.yes").into_owned()),
                     )
                     .child(
                         div()
@@ -832,7 +845,7 @@ pub fn render_order_ticket(
                                 this.pending_confirm = None;
                                 cx.notify();
                             }))
-                            .child("NO"),
+                            .child(t!("common.no").into_owned()),
                     ),
             )
     });
@@ -872,7 +885,7 @@ pub fn render_order_ticket(
 
 fn quick_btn(
     id: &'static str,
-    label: &'static str,
+    label: String,
     bg: gpui::Rgba,
     text_color: gpui::Rgba,
     theme: &ThemePalette,
@@ -898,4 +911,30 @@ fn quick_btn(
         .on_click(on_click)
         .child(label)
         .into_any_element()
+}
+
+fn offset_mode_label(mode: OffsetMode) -> String {
+    match mode {
+        OffsetMode::Auto => t!("common.offset.auto").into_owned(),
+        OffsetMode::Open => t!("common.offset.open").into_owned(),
+        OffsetMode::Close => t!("common.offset.close").into_owned(),
+        OffsetMode::CloseToday => t!("common.offset.close_today").into_owned(),
+        OffsetMode::CloseYesterday => t!("common.offset.close_yesterday").into_owned(),
+    }
+}
+
+fn pricing_mode_label(mode: TicketPricingMode) -> String {
+    match mode {
+        TicketPricingMode::Counterparty => t!("ticket.pricing.counterparty").into_owned(),
+        TicketPricingMode::Queue => t!("ticket.pricing.queue").into_owned(),
+        TicketPricingMode::Market => t!("ticket.pricing.market").into_owned(),
+        TicketPricingMode::Limit => t!("ticket.pricing.limit").into_owned(),
+    }
+}
+
+fn priority_label(priority: AutoOffsetPriority) -> String {
+    match priority {
+        AutoOffsetPriority::CloseYesterdayFirst => t!("ticket.priority_yd_first").into_owned(),
+        AutoOffsetPriority::CloseTodayFirst => t!("ticket.priority_td_first").into_owned(),
+    }
 }

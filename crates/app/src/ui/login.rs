@@ -1,15 +1,17 @@
 use std::path::PathBuf;
 
 use gpui::{AnyElement, App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::select::{Select, SelectItem};
-use gpui_kit::component::Sizable as _;
+use rapier_core::{LocalePreference, ThemePreference};
+use rust_i18n::t;
 
 use crate::engine::brokers::{server_md_front, server_trading_front};
 use crate::engine::types::{EngineCommand, SessionPhase};
 use crate::ui::RapierDeskApp;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, ThemePalette};
 
 /// Item for the `gpui-kit` searchable Broker `Select` dropdown.
 #[derive(Debug, Clone)]
@@ -25,14 +27,20 @@ pub struct BrokerOption {
 impl BrokerOption {
     pub fn from_config(index: usize, broker: &rapier_core::BrokerConfig) -> Self {
         let ename = broker.broker_ename.clone().unwrap_or_default();
+        let default_srv = t!("login.server_default").into_owned();
         let first_srv = broker
             .servers
             .first()
             .map(|s| s.name.as_str())
             .filter(|s| !s.is_empty())
-            .unwrap_or("默认前置");
+            .unwrap_or(&default_srv);
         let server_summary = if broker.servers.len() > 1 {
-            format!("{first_srv} 等{}席位", broker.servers.len())
+            t!(
+                "login.server_summary_multi",
+                first = first_srv,
+                count = broker.servers.len()
+            )
+            .into_owned()
         } else {
             first_srv.to_owned()
         };
@@ -74,6 +82,7 @@ impl SelectItem for BrokerOption {
     }
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let theme = Theme::current();
         let meta = if self.broker_ename.is_empty() {
             format!("{} · ID: {}", self.server_summary, self.broker_id)
         } else {
@@ -97,7 +106,7 @@ impl SelectItem for BrokerOption {
             .child(
                 div()
                     .text_xs()
-                    .text_color(Theme::text_muted())
+                    .text_color(theme.text_muted)
                     .child(meta),
             )
     }
@@ -122,7 +131,7 @@ impl SelectItem for ServerOption {
     }
 }
 
-fn field_group(label: &str, control: impl IntoElement) -> AnyElement {
+fn field_group(label: &str, control: impl IntoElement, theme: &ThemePalette) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -131,7 +140,7 @@ fn field_group(label: &str, control: impl IntoElement) -> AnyElement {
             div()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .child(label.to_owned()),
         )
         .child(control)
@@ -143,6 +152,7 @@ pub fn render_login_screen(
     _window: &mut Window,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
+    let theme = Theme::current();
     let selected_broker = app.selected_broker();
     let total_brokers = app.snapshot.brokers.len();
     let is_busy = matches!(
@@ -150,15 +160,24 @@ pub fn render_login_screen(
         SessionPhase::Connecting | SessionPhase::Authenticating | SessionPhase::LoggingIn
     );
 
+    let theme_btn_label = match app.config.theme_mode {
+        ThemePreference::Dark => t!("common.theme_light").into_owned(),
+        ThemePreference::Light => t!("common.theme_dark").into_owned(),
+    };
+    let locale_btn_label = match app.config.locale {
+        LocalePreference::ZhCn => t!("common.locale_en").into_owned(),
+        LocalePreference::En => t!("common.locale_zh").into_owned(),
+    };
+
     let card = div()
         .flex()
         .flex_col()
-        .w(px(560.0))
+        .w(px(580.0))
         .p(px(24.0))
         .gap(px(14.0))
-        .bg(Theme::bg_panel())
+        .bg(theme.bg_panel)
         .border_1()
-        .border_color(Theme::border_strong())
+        .border_color(theme.border_strong)
         .rounded(px(8.0))
         .shadow_lg()
         // Header
@@ -167,6 +186,7 @@ pub fn render_login_screen(
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(px(8.0))
                 .child(
                     div()
                         .flex()
@@ -176,41 +196,67 @@ pub fn render_login_screen(
                             div()
                                 .text_lg()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(Theme::text_primary())
-                                .child("RAPIER DESK"),
+                                .text_color(theme.text_primary)
+                                .child(t!("login.title").into_owned()),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(Theme::text_muted())
-                                .child("Native Rust + GPUI Kit Futures Terminal · Direct SFIT CTP"),
+                                .text_color(theme.text_muted)
+                                .child(t!("login.subtitle").into_owned()),
                         ),
                 )
                 .child(
                     div()
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(4.0))
-                        .bg(Theme::accent_cyan_bg())
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Theme::accent_cyan())
-                        .child("BSL 1.1 · MVP"),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            Button::new("btn-login-toggle-theme")
+                                .outline()
+                                .xsmall()
+                                .label(theme_btn_label)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_theme(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("btn-login-toggle-locale")
+                                .outline()
+                                .xsmall()
+                                .label(locale_btn_label)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_locale(window, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(4.0))
+                                .bg(theme.accent_cyan_bg)
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.accent_cyan)
+                                .child(t!("login.badge").into_owned()),
+                        ),
                 ),
         )
-        .child(div().h(px(1.0)).w_full().bg(Theme::border()))
+        .child(div().h(px(1.0)).w_full().bg(theme.border))
         // Top: Username & Password (gpui-kit Input)
         .child(
             div()
                 .flex()
                 .gap(px(12.0))
                 .child(div().flex_1().child(field_group(
-                    "用户名 / 资金账号 (User ID) *",
+                    &t!("login.user_id"),
                     Input::new(&app.user_id_input).cleanable(true),
+                    &theme,
                 )))
                 .child(div().flex_1().child(field_group(
-                    "密码 (Password) *",
+                    &t!("login.password"),
                     Input::new(&app.password_input).mask_toggle(),
+                    &theme,
                 ))),
         )
         // Second row: AuthCode & AppID (gpui-kit Input)
@@ -219,15 +265,17 @@ pub fn render_login_screen(
                 .flex()
                 .gap(px(12.0))
                 .child(div().flex_1().child(field_group(
-                    "授权码 (AuthCode) *",
+                    &t!("login.auth_code"),
                     Input::new(&app.auth_code_input).cleanable(true),
+                    &theme,
                 )))
                 .child(div().flex_1().child(field_group(
-                    "AppID (穿透式监管)",
+                    &t!("login.app_id"),
                     Input::new(&app.app_id_input).cleanable(true),
+                    &theme,
                 ))),
         )
-        .child(div().h(px(1.0)).w_full().bg(Theme::border()))
+        .child(div().h(px(1.0)).w_full().bg(theme.border))
         // Bottom section: Broker & Server dropdowns (gpui-kit Select)
         .child(
             div()
@@ -239,26 +287,34 @@ pub fn render_login_screen(
                         .flex()
                         .gap(px(10.0))
                         .child(div().flex_1().child(field_group(
-                            &format!("期货公司 (共 {total_brokers} 项)"),
+                            &t!("login.broker_label", count = total_brokers),
                             Select::new(&app.broker_select)
-                                .placeholder("请选择期货公司")
-                                .search_placeholder("搜索期货公司 / 拼音 / BrokerID...")
+                                .placeholder(t!("login.broker_placeholder").into_owned())
+                                .search_placeholder(
+                                    t!("login.broker_search_placeholder").into_owned(),
+                                )
                                 .menu_max_h(px(260.0)),
+                            &theme,
                         )))
-                        .child(div().w(px(140.0)).child(field_group(
-                            "席位 / 前置",
-                            Select::new(&app.server_select).placeholder("默认前置"),
+                        .child(div().w(px(148.0)).child(field_group(
+                            &t!("login.server_label"),
+                            Select::new(&app.server_select)
+                                .placeholder(t!("login.server_placeholder").into_owned()),
+                            &theme,
                         ))),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(Theme::text_muted())
-                        .child(format!(
-                            "TD: {}  |  MD: {}",
-                            server_trading_front(&selected_broker, app.login_server_idx),
-                            server_md_front(&selected_broker, app.login_server_idx)
-                        )),
+                        .text_color(theme.text_muted)
+                        .child(
+                            t!(
+                                "login.fronts_preview",
+                                td = server_trading_front(&selected_broker, app.login_server_idx),
+                                md = server_md_front(&selected_broker, app.login_server_idx)
+                            )
+                            .into_owned(),
+                        ),
                 ),
         )
         // Compact broker.xml path loader
@@ -268,14 +324,15 @@ pub fn render_login_screen(
                 .items_end()
                 .gap(px(8.0))
                 .child(div().flex_1().child(field_group(
-                    "broker.xml 路径 (TODO: 后续切换至云端自动更新)",
+                    &t!("login.brokers_xml_label"),
                     Input::new(&app.brokers_xml_input).small(),
+                    &theme,
                 )))
                 .child(
                     Button::new("btn-load-brokers-xml")
                         .outline()
                         .small()
-                        .label("重新加载")
+                        .label(t!("login.reload_brokers").into_owned())
                         .on_click(cx.listener(|this, _, _, cx| {
                             let path = this.brokers_xml_input.read(cx).value().trim().to_owned();
                             if !path.is_empty() {
@@ -291,11 +348,11 @@ pub fn render_login_screen(
             div()
                 .p(px(8.0))
                 .rounded(px(4.0))
-                .bg(Theme::bg_input())
+                .bg(theme.bg_input)
                 .border_1()
-                .border_color(Theme::border_strong())
+                .border_color(theme.border_strong)
                 .text_xs()
-                .text_color(Theme::accent_amber())
+                .text_color(theme.accent_amber)
                 .child(format!("[{}] {}", n.time, n.message))
         }))
         // Action buttons (gpui-kit Button)
@@ -309,7 +366,7 @@ pub fn render_login_screen(
                             .primary()
                             .w_full()
                             .loading(is_busy)
-                            .label("登录并认证 (Connect & Authenticate)")
+                            .label(t!("login.connect_btn").into_owned())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.submit_login(cx);
                                 cx.notify();
@@ -319,7 +376,7 @@ pub fn render_login_screen(
                 .child(
                     Button::new("btn-login-sim")
                         .outline()
-                        .label("离线仿真体验")
+                        .label(t!("login.sim_btn").into_owned())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.submit_sim_login();
                             cx.notify();
@@ -332,7 +389,7 @@ pub fn render_login_screen(
         .items_center()
         .justify_center()
         .size_full()
-        .bg(Theme::bg_canvas())
+        .bg(theme.bg_canvas)
         .child(card)
         .into_any_element()
 }
@@ -342,38 +399,40 @@ pub fn render_password_change_modal(
     reason: &str,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
+    let theme = Theme::current();
     let modal = div()
         .flex()
         .flex_col()
         .w(px(440.0))
         .p(px(22.0))
         .gap(px(12.0))
-        .bg(Theme::bg_panel())
+        .bg(theme.bg_panel)
         .border_1()
-        .border_color(Theme::accent_amber())
+        .border_color(theme.accent_amber)
         .rounded(px(8.0))
         .shadow_lg()
         .child(
             div()
                 .text_base()
                 .font_weight(FontWeight::BOLD)
-                .text_color(Theme::accent_amber())
-                .child("Password Change Required (修改交易密码)"),
+                .text_color(theme.accent_amber)
+                .child(t!("login.pwd_modal.title").into_owned()),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .child(reason.to_owned()),
         )
         .child(field_group(
-            "新密码 (至少 6 位)",
+            &t!("login.pwd_modal.new_password"),
             Input::new(&app.new_password_input).mask_toggle(),
+            &theme,
         ))
         .children(app.snapshot.last_notice.as_ref().map(|n| {
             div()
                 .text_xs()
-                .text_color(Theme::up_red())
+                .text_color(theme.up_red)
                 .child(n.message.clone())
         }))
         .child(
@@ -385,7 +444,7 @@ pub fn render_password_change_modal(
                     Button::new("btn-pwd-cancel")
                         .outline()
                         .small()
-                        .label("取消")
+                        .label(t!("login.pwd_modal.cancel").into_owned())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send_cmd(EngineCommand::Disconnect);
                             cx.notify();
@@ -395,7 +454,7 @@ pub fn render_password_change_modal(
                     Button::new("btn-pwd-submit")
                         .primary()
                         .small()
-                        .label("确认修改密码")
+                        .label(t!("login.pwd_modal.submit").into_owned())
                         .on_click(cx.listener(|this, _, _, cx| {
                             let old_password = this.password_input.read(cx).value().to_string();
                             let new_password =
@@ -414,7 +473,7 @@ pub fn render_password_change_modal(
         .items_center()
         .justify_center()
         .size_full()
-        .bg(Theme::bg_modal_backdrop())
+        .bg(theme.bg_modal_backdrop)
         .child(modal)
         .into_any_element()
 }
@@ -423,6 +482,7 @@ pub fn render_settlement_modal(
     app: &RapierDeskApp,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
+    let theme = Theme::current();
     let (trading_day, content) = match &app.snapshot.phase {
         SessionPhase::SettlementPending {
             trading_day,
@@ -437,9 +497,9 @@ pub fn render_settlement_modal(
         .w(px(640.0))
         .p(px(22.0))
         .gap(px(12.0))
-        .bg(Theme::bg_panel())
+        .bg(theme.bg_panel)
         .border_1()
-        .border_color(Theme::accent_cyan())
+        .border_color(theme.accent_cyan)
         .rounded(px(8.0))
         .shadow_lg()
         .child(
@@ -451,14 +511,14 @@ pub fn render_settlement_modal(
                     div()
                         .text_base()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(Theme::text_primary())
-                        .child("Settlement Statement Confirmation (结算单确认)"),
+                        .text_color(theme.text_primary)
+                        .child(t!("login.settlement.title").into_owned()),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(Theme::accent_cyan())
-                        .child(format!("TradingDay: {trading_day}")),
+                        .text_color(theme.accent_cyan)
+                        .child(t!("login.settlement.trading_day", day = trading_day).into_owned()),
                 ),
         )
         .child(
@@ -467,12 +527,12 @@ pub fn render_settlement_modal(
                 .h(px(300.0))
                 .p(px(12.0))
                 .rounded(px(4.0))
-                .bg(Theme::bg_canvas())
+                .bg(theme.bg_canvas)
                 .border_1()
-                .border_color(Theme::border())
+                .border_color(theme.border)
                 .overflow_y_scroll()
                 .text_xs()
-                .text_color(Theme::text_secondary())
+                .text_color(theme.text_secondary)
                 .child(content),
         )
         .child(
@@ -483,8 +543,8 @@ pub fn render_settlement_modal(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(Theme::text_muted())
-                        .child("Order entry remains locked until settlement is confirmed."),
+                        .text_color(theme.text_muted)
+                        .child(t!("login.settlement.locked_hint").into_owned()),
                 )
                 .child(
                     div()
@@ -494,7 +554,7 @@ pub fn render_settlement_modal(
                             Button::new("btn-settlement-disconnect")
                                 .outline()
                                 .small()
-                                .label("断开连接")
+                                .label(t!("login.settlement.disconnect").into_owned())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.send_cmd(EngineCommand::Disconnect);
                                     cx.notify();
@@ -504,7 +564,7 @@ pub fn render_settlement_modal(
                             Button::new("btn-settlement-confirm")
                                 .primary()
                                 .small()
-                                .label("确认结算单并进入交易")
+                                .label(t!("login.settlement.confirm").into_owned())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.send_cmd(EngineCommand::ConfirmSettlement);
                                     cx.notify();
@@ -518,7 +578,7 @@ pub fn render_settlement_modal(
         .items_center()
         .justify_center()
         .size_full()
-        .bg(Theme::bg_modal_backdrop())
+        .bg(theme.bg_modal_backdrop)
         .child(modal)
         .into_any_element()
 }

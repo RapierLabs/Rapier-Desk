@@ -1,4 +1,5 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use rust_i18n::t;
 
 use crate::engine::types::{TicketPricingMode, format_price};
 use crate::ui::RapierDeskApp;
@@ -27,7 +28,7 @@ pub fn render_depth_panel(
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_secondary)
-                .child("5-LEVEL DEPTH 五档盘口"),
+                .child(t!("depth.title").into_owned()),
         )
         .child(
             div()
@@ -37,7 +38,7 @@ pub fn render_depth_panel(
                 .child(
                     quote
                         .map(|q| format!("{} · {}", q.instrument_id, q.exchange.as_code()))
-                        .unwrap_or_else(|| "--".to_owned()),
+                        .unwrap_or_else(|| t!("common.none_placeholder").into_owned()),
                 ),
         );
 
@@ -56,7 +57,7 @@ pub fn render_depth_panel(
                     .p(px(12.0))
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .child("Select a contract to inspect 5-level depth"),
+                    .child(t!("depth.empty").into_owned()),
             )
             .into_any_element();
     };
@@ -97,7 +98,7 @@ pub fn render_depth_panel(
                         .w(px(42.0))
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child(format!("Ask {}", lvl + 1)),
+                        .child(t!("depth.ask_level", level = lvl + 1).into_owned()),
                 )
                 .child(
                     div()
@@ -168,7 +169,13 @@ pub fn render_depth_panel(
             div()
                 .text_xs()
                 .text_color(theme.text_muted)
-                .child(format!("Spread {}", format_price(spread, q.price_tick))),
+                .child(
+                    t!(
+                        "depth.spread",
+                        spread = format_price(spread, q.price_tick)
+                    )
+                    .into_owned(),
+                ),
         );
 
     let mut bids = div().flex().flex_col();
@@ -197,7 +204,7 @@ pub fn render_depth_panel(
                         .w(px(42.0))
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child(format!("Bid {}", lvl + 1)),
+                        .child(t!("depth.bid_level", level = lvl + 1).into_owned()),
                 )
                 .child(
                     div()

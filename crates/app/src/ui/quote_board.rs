@@ -3,6 +3,7 @@ use std::ops::Range;
 use gpui::{
     AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, uniform_list,
 };
+use rust_i18n::t;
 
 use crate::engine::types::{QuoteRow, TickFlash, format_price};
 use crate::ui::theme::{Theme, ThemePalette};
@@ -45,11 +46,16 @@ pub fn render_quote_board(
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.text_secondary)
             .mr(px(6.0))
-            .child("QUOTES 行情"),
+            .child(t!("quote.title").into_owned()),
     );
 
-    for &(filter, label) in EXCHANGES {
+    for &(filter, code) in EXCHANGES {
         let active = app.exchange_filter == filter;
+        let label = if filter == ExchangeFilter::All {
+            t!("quote.filter_all").into_owned()
+        } else {
+            code.to_owned()
+        };
         let hover_bg = if active {
             theme.accent_cyan_bg
         } else {
@@ -57,7 +63,7 @@ pub fn render_quote_board(
         };
         pills = pills.child(
             div()
-                .id(SharedString::from(format!("ex-filter-{label}")))
+                .id(SharedString::from(format!("ex-filter-{code}")))
                 .px(px(7.0))
                 .py(px(2.0))
                 .rounded(px(3.0))
@@ -97,7 +103,7 @@ pub fn render_quote_board(
         div()
             .text_xs()
             .text_color(theme.text_muted)
-            .child(format!("{row_count} contracts")),
+            .child(t!("quote.contracts_count", count = row_count).into_owned()),
     );
 
     // Table column header
@@ -112,19 +118,19 @@ pub fn render_quote_board(
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
-        .child(col_cell("Contract", 74.0, false))
-        .child(col_cell("Name", 126.0, false))
-        .child(col_cell("Exch", 50.0, false))
-        .child(col_cell("Last", 74.0, true))
-        .child(col_cell("Chg", 62.0, true))
-        .child(col_cell("Chg%", 64.0, true))
-        .child(col_cell("Bid1", 72.0, true))
-        .child(col_cell("BidV", 46.0, true))
-        .child(col_cell("Ask1", 72.0, true))
-        .child(col_cell("AskV", 46.0, true))
-        .child(col_cell("Volume", 72.0, true))
-        .child(col_cell("OI", 72.0, true))
-        .child(col_cell("Up / Dn Limit", 128.0, true));
+        .child(col_cell(&t!("quote.col.contract"), 74.0, false))
+        .child(col_cell(&t!("quote.col.name"), 126.0, false))
+        .child(col_cell(&t!("quote.col.exchange"), 50.0, false))
+        .child(col_cell(&t!("quote.col.last"), 74.0, true))
+        .child(col_cell(&t!("quote.col.change"), 62.0, true))
+        .child(col_cell(&t!("quote.col.change_pct"), 64.0, true))
+        .child(col_cell(&t!("quote.col.bid1"), 72.0, true))
+        .child(col_cell(&t!("quote.col.bid_vol"), 46.0, true))
+        .child(col_cell(&t!("quote.col.ask1"), 72.0, true))
+        .child(col_cell(&t!("quote.col.ask_vol"), 46.0, true))
+        .child(col_cell(&t!("quote.col.volume"), 72.0, true))
+        .child(col_cell(&t!("quote.col.open_interest"), 72.0, true))
+        .child(col_cell(&t!("quote.col.limits"), 128.0, true));
 
     // Virtualized uniform_list over flat Vec<QuoteRow> (zero nested Entity<Row> maps)
     let list = uniform_list(
