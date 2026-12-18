@@ -7,8 +7,22 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+chrono.workspace = true
+chrono-tz.workspace = true
 crossbeam-channel.workspace = true
+directories = "6"
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
+quick-xml = "0.37"
 rapier-core.workspace = true
 rapier-ctp-bridge.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml = "0.8"
 tracing.workspace = true
+tracing-appender = "0.2"
 tracing-subscriber.workspace = true
+
+[features]
+default = []
+screenshot = ["gpui/test-support", "gpui_platform/test-support"]

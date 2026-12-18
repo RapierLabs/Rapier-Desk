@@ -1,0 +1,336 @@
+use std::ops::Range;
+
+use gpui::{
+    AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, uniform_list,
+};
+
+use crate::engine::types::{QuoteRow, TickFlash, exchange_code, format_price};
+use crate::ui::theme::Theme;
+use crate::ui::{ExchangeFilter, RapierDeskApp};
+
+const EXCHANGES: &[(ExchangeFilter, &str)] = &[
+    (ExchangeFilter::All, "ALL"),
+    (ExchangeFilter::Shfe, "SHFE"),
+    (ExchangeFilter::Ine, "INE"),
+    (ExchangeFilter::Dce, "DCE"),
+    (ExchangeFilter::Czce, "CZCE"),
+    (ExchangeFilter::Cffex, "CFFEX"),
+    (ExchangeFilter::Gfex, "GFEX"),
+];
+
+pub fn render_quote_board(
+    app: &RapierDeskApp,
+    _window: &mut Window,
+    cx: &mut Context<RapierDeskApp>,
+) -> AnyElement {
+    let filtered_indices = app.filtered_quote_indices();
+    let row_count = filtered_indices.len();
+
+    // Header bar with exchange filter pills
+    let mut filter_bar = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(30.0))
+        .px(px(8.0))
+        .bg(Theme::bg_header())
+        .border_b_1()
+        .border_color(Theme::border());
+
+    let mut pills = div().flex().items_center().gap(px(4.0));
+    pills = pills.child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(Theme::text_secondary())
+            .mr(px(6.0))
+            .child("QUOTES 行情"),
+    );
+
+    for &(filter, label) in EXCHANGES {
+        let active = app.exchange_filter == filter;
+        pills = pills.child(
+            div()
+                .id(SharedString::from(format!("ex-filter-{label}")))
+                .px(px(7.0))
+                .py(px(2.0))
+                .rounded(px(3.0))
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .bg(if active {
+                    Theme::accent_cyan_bg()
+                } else {
+                    Theme::bg_panel()
+                })
+                .border_1()
+                .border_color(if active {
+                    Theme::accent_cyan()
+                } else {
+                    Theme::border()
+                })
+                .text_color(if active {
+                    Theme::accent_cyan()
+                } else {
+                    Theme::text_secondary()
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.exchange_filter = filter;
+                    cx.notify();
+                }))
+                .child(label),
+        );
+    }
+
+    filter_bar = filter_bar.child(pills).child(
+        div()
+            .text_xs()
+            .text_color(Theme::text_muted())
+            .child(format!("{row_count} contracts")),
+    );
+
+    // Table column header
+    let col_header = div()
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px(px(8.0))
+        .bg(Theme::bg_panel_alt())
+        .border_b_1()
+        .border_color(Theme::border())
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(Theme::text_muted())
+        .child(col_cell("Contract", 74.0, false))
+        .child(col_cell("Name", 126.0, false))
+        .child(col_cell("Exch", 50.0, false))
+        .child(col_cell("Last", 74.0, true))
+        .child(col_cell("Chg", 62.0, true))
+        .child(col_cell("Chg%", 64.0, true))
+        .child(col_cell("Bid1", 72.0, true))
+        .child(col_cell("BidV", 46.0, true))
+        .child(col_cell("Ask1", 72.0, true))
+        .child(col_cell("AskV", 46.0, true))
+        .child(col_cell("Volume", 72.0, true))
+        .child(col_cell("OI", 72.0, true))
+        .child(col_cell("Up / Dn Limit", 128.0, true));
+
+    // Virtualized uniform_list over flat Vec<QuoteRow> (zero nested Entity<Row> maps)
+    let list = uniform_list(
+        "quote-board-virtual-list",
+        row_count,
+        cx.processor(move |this, range: Range<usize>, _window, cx| {
+            let indices = this.filtered_quote_indices();
+            let mut items = Vec::with_capacity(range.len());
+            for list_idx in range {
+                if let Some(&quote_idx) = indices.get(list_idx)
+                    && let Some(q) = this.snapshot.quotes.get(quote_idx)
+                {
+                    let is_selected = this.selected_instrument == q.instrument_id;
+                    items.push(render_quote_row(q, list_idx, is_selected, cx));
+                }
+            }
+            items
+        }),
+    )
+    .flex_1()
+    .w_full();
+
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .h_full()
+        .bg(Theme::bg_panel())
+        .border_1()
+        .border_color(Theme::border())
+        .rounded(px(4.0))
+        .overflow_hidden()
+        .child(filter_bar)
+        .child(col_header)
+        .child(list)
+        .into_any_element()
+}
+
+fn col_cell(label: &str, width: f32, align_right: bool) -> AnyElement {
+    let mut el = div().w(px(width)).flex().items_center().overflow_hidden();
+    if align_right {
+        el = el.justify_end();
+    }
+    el.child(label.to_owned()).into_any_element()
+}
+
+fn render_quote_row(
+    q: &QuoteRow,
+    row_idx: usize,
+    is_selected: bool,
+    cx: &mut Context<RapierDeskApp>,
+) -> AnyElement {
+    let inst_id = q.instrument_id.clone();
+    let price_color = Theme::price_color(q.change);
+    let bg = if is_selected {
+        Theme::bg_row_selected()
+    } else if q.flash == TickFlash::Up {
+        Theme::up_red_bg()
+    } else if q.flash == TickFlash::Down {
+        Theme::down_green_bg()
+    } else if row_idx.is_multiple_of(2) {
+        Theme::bg_panel()
+    } else {
+        Theme::bg_panel_alt()
+    };
+
+    let chg_str = if q.change > 1e-9 {
+        format!("+{}", format_price(q.change, q.price_tick))
+    } else if q.change < -1e-9 {
+        format!("-{}", format_price(q.change.abs(), q.price_tick))
+    } else {
+        "0".to_owned()
+    };
+    let chg_pct_str = if q.change_pct > 1e-6 {
+        format!("+{:.2}%", q.change_pct)
+    } else {
+        format!("{:.2}%", q.change_pct)
+    };
+    let limits_str = format!(
+        "{} / {}",
+        format_price(q.upper_limit_price, q.price_tick),
+        format_price(q.lower_limit_price, q.price_tick)
+    );
+
+    div()
+        .id(SharedString::from(format!("qrow-{}", q.instrument_id)))
+        .flex()
+        .items_center()
+        .h(px(26.0))
+        .px(px(8.0))
+        .bg(bg)
+        .border_b_1()
+        .border_color(if is_selected {
+            Theme::accent_cyan()
+        } else {
+            Theme::border()
+        })
+        .hover(|s| s.bg(Theme::bg_row_hover()))
+        .cursor_pointer()
+        .text_xs()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.select_instrument(&inst_id);
+            cx.notify();
+        }))
+        .child(
+            div()
+                .w(px(74.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if is_selected {
+                    Theme::accent_cyan()
+                } else {
+                    Theme::text_primary()
+                })
+                .child(q.instrument_id.clone()),
+        )
+        .child(
+            div()
+                .w(px(126.0))
+                .text_color(Theme::text_secondary())
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(q.name.clone()),
+        )
+        .child(
+            div()
+                .w(px(50.0))
+                .text_color(if q.exchange.requires_today_yesterday_offset() {
+                    Theme::accent_amber()
+                } else {
+                    Theme::text_muted()
+                })
+                .child(exchange_code(&q.exchange).to_owned()),
+        )
+        .child(
+            div()
+                .w(px(74.0))
+                .flex()
+                .justify_end()
+                .font_weight(FontWeight::BOLD)
+                .text_color(price_color)
+                .child(format_price(q.last_price, q.price_tick)),
+        )
+        .child(
+            div()
+                .w(px(62.0))
+                .flex()
+                .justify_end()
+                .text_color(price_color)
+                .child(chg_str),
+        )
+        .child(
+            div()
+                .w(px(64.0))
+                .flex()
+                .justify_end()
+                .text_color(price_color)
+                .child(chg_pct_str),
+        )
+        .child(
+            div()
+                .w(px(72.0))
+                .flex()
+                .justify_end()
+                .text_color(Theme::up_red())
+                .child(format_price(q.bid_prices[0], q.price_tick)),
+        )
+        .child(
+            div()
+                .w(px(46.0))
+                .flex()
+                .justify_end()
+                .text_color(Theme::text_secondary())
+                .child(q.bid_volumes[0].to_string()),
+        )
+        .child(
+            div()
+                .w(px(72.0))
+                .flex()
+                .justify_end()
+                .text_color(Theme::down_green())
+                .child(format_price(q.ask_prices[0], q.price_tick)),
+        )
+        .child(
+            div()
+                .w(px(46.0))
+                .flex()
+                .justify_end()
+                .text_color(Theme::text_secondary())
+                .child(q.ask_volumes[0].to_string()),
+        )
+        .child(
+            div()
+                .w(px(72.0))
+                .flex()
+                .justify_end()
+                .text_color(Theme::text_secondary())
+                .child(q.volume.to_string()),
+        )
+        .child(
+            div()
+                .w(px(72.0))
+                .flex()
+                .justify_end()
+                .text_color(Theme::text_muted())
+                .child(q.open_interest.to_string()),
+        )
+        .child(
+            div()
+                .w(px(128.0))
+                .flex()
+                .justify_end()
+                .text_color(Theme::text_muted())
+                .child(limits_str),
+        )
+        .into_any_element()
+}
