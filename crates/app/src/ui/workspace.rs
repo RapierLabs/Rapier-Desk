@@ -1,6 +1,6 @@
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px};
 
-use crate::engine::state::shanghai_time_str;
+use crate::engine::state::shanghai_clock_str;
 use crate::engine::types::{EngineCommand, NoticeLevel};
 use crate::ui::RapierDeskApp;
 use crate::ui::bottom_tabs::render_bottom_tabs;
@@ -62,12 +62,13 @@ pub fn render_workspace(
 }
 
 fn render_top_account_strip(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>) -> AnyElement {
-    let acc = &app.snapshot.account;
+    let acc_ui = &app.snapshot.account;
+    let acc = &acc_ui.snapshot;
     let frozen_total = acc.frozen_margin + acc.frozen_commission;
-    let risk_pct = acc.risk_ratio_pct();
-    let clock = shanghai_time_str();
+    let risk_pct = acc.risk_ratio() * 100.0;
+    let clock = shanghai_clock_str();
 
-    let mode_badge = if acc.is_simulation { "SIM" } else { "LIVE" };
+    let mode_badge = if acc_ui.is_simulation { "SIM" } else { "LIVE" };
 
     div()
         .flex()
@@ -124,7 +125,7 @@ fn render_top_account_strip(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>
                                 .w(px(7.0))
                                 .h(px(7.0))
                                 .rounded(px(4.0))
-                                .bg(if acc.td_connected && acc.md_connected {
+                                .bg(if acc_ui.td_connected && acc_ui.md_connected {
                                     Theme::down_green()
                                 } else {
                                     Theme::up_red()
@@ -302,8 +303,9 @@ fn render_status_bar(app: &RapierDeskApp) -> AnyElement {
                 .text_color(Theme::text_muted())
                 .child("F1 Buy · F2 Sell · Esc Clear · 1-5 Tabs")
                 .child(format!(
-                    "Ticks: {} · 40Hz UI Flush",
-                    app.snapshot.tick_count
+                    "Ticks: {} · {}ms UI Flush",
+                    app.snapshot.tick_count,
+                    app.config.effective_ui_refresh_ms()
                 )),
         )
         .into_any_element()

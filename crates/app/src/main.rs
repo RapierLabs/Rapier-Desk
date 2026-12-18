@@ -1,9 +1,9 @@
-mod config;
 mod engine;
 mod logging;
 mod ui;
 
-use crate::config::AppConfig;
+use rapier_core::{AppConfig, AppConfigStore, default_app_data_dir};
+
 use crate::engine::types::EngineCommand;
 
 fn main() {
@@ -21,8 +21,12 @@ fn main() {
     let auto_login_sim = args.iter().any(|a| a == "--auto-login" || a == "--sim")
         || std::env::var("RAPIER_AUTO_LOGIN").is_ok_and(|v| v == "1" || v == "true");
 
-    let config = AppConfig::load();
-    let (cmd_tx, snap_rx) = engine::spawn_engine(config.last_brokers_xml_path.clone());
+    let config: AppConfig = default_app_data_dir()
+        .ok()
+        .and_then(|dir| AppConfigStore::new(dir).load_or_default().ok())
+        .unwrap_or_default();
+
+    let (cmd_tx, snap_rx) = engine::spawn_engine(config.clone());
 
     #[cfg(feature = "screenshot")]
     if let Some(pos) = args.iter().position(|a| a == "--screenshot")

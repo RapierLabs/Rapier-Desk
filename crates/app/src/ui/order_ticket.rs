@@ -1,18 +1,17 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
-use rapier_core::{Direction, round_to_tick};
+use rapier_core::{AutoOffsetPriority, Direction, resolve_order_price, round_to_tick};
 
-use crate::engine::state::compute_order_price_ticks;
 use crate::engine::types::{
-    AutoClosePriority, OffsetMode, PricingMode, exchange_code, format_price,
+    OffsetMode, TicketPricingMode, auto_priority_label, format_price,
 };
 use crate::ui::theme::Theme;
 use crate::ui::{PendingConfirmAction, RapierDeskApp};
 
-const PRICING_MODES: &[PricingMode] = &[
-    PricingMode::Counterparty,
-    PricingMode::Queue,
-    PricingMode::Market,
-    PricingMode::Limit,
+const PRICING_MODES: &[TicketPricingMode] = &[
+    TicketPricingMode::Counterparty,
+    TicketPricingMode::Queue,
+    TicketPricingMode::Market,
+    TicketPricingMode::Limit,
 ];
 
 const OFFSET_MODES: &[OffsetMode] = &[
@@ -34,18 +33,25 @@ pub fn render_order_ticket(
         .unwrap_or(false);
     let is_pending = app.local_pending_token.is_some();
 
-    let preview_price = quote
-        .map(|q| {
-            let ticks = compute_order_price_ticks(
-                app.ticket_pricing,
-                app.ticket_direction,
+    let preview_price = match (app.selected_instrument_info(), quote) {
+        (Some(inst), Some(q)) => {
+            let core_mode = app.ticket_pricing.to_core_mode(
                 app.ticket_limit_price,
-                app.ticket_slippage_ticks,
-                q,
+                q.last_price(),
+                inst.price_tick,
             );
-            format_price(ticks.to_price(q.price_tick), q.price_tick)
-        })
-        .unwrap_or_else(|| "--".to_owned());
+            resolve_order_price(
+                core_mode,
+                app.ticket_direction,
+                app.ticket_slippage_ticks,
+                inst,
+                &q.tick,
+            )
+            .map(|t| format_price(inst.ticks_to_price(t), inst.price_tick))
+            .unwrap_or_else(|_| "--".to_owned())
+        }
+        _ => "--".to_owned(),
+    };
 
     let header = div()
         .flex()
@@ -91,7 +97,7 @@ pub fn render_order_ticket(
                         .map(|q| {
                             format!(
                                 "{} · Tick {} · x{}",
-                                exchange_code(&q.exchange),
+                                q.exchange.as_code(),
                                 q.price_tick,
                                 q.volume_multiple
                             )
@@ -241,18 +247,18 @@ pub fn render_order_ticket(
                 .border_color(Theme::border_strong())
                 .text_color(Theme::accent_amber())
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.config.auto_close_priority = match this.config.auto_close_priority {
-                        AutoClosePriority::CloseYesterdayFirst => {
-                            AutoClosePriority::CloseTodayFirst
+                    this.config.auto_offset_priority = match this.config.auto_offset_priority {
+                        AutoOffsetPriority::CloseYesterdayFirst => {
+                            AutoOffsetPriority::CloseTodayFirst
                         }
-                        AutoClosePriority::CloseTodayFirst => {
-                            AutoClosePriority::CloseYesterdayFirst
+                        AutoOffsetPriority::CloseTodayFirst => {
+                            AutoOffsetPriority::CloseYesterdayFirst
                         }
                     };
-                    this.config.save();
+                    this.persist_config_async();
                     cx.notify();
                 }))
-                .child(app.config.auto_close_priority.label()),
+                .child(auto_priority_label(app.config.auto_offset_priority)),
         );
 
     // Pricing Mode Selector
@@ -288,11 +294,11 @@ pub fn render_order_ticket(
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.ticket_pricing = mode;
-                    if mode == PricingMode::Limit
+                    if mode == TicketPricingMode::Limit
                         && this.ticket_limit_price.is_none()
                         && let Some(q) = this.selected_quote()
                     {
-                        this.ticket_limit_price = Some(q.last_price);
+                        this.ticket_limit_price = Some(q.last_price());
                     }
                     cx.notify();
                 }))
@@ -334,11 +340,11 @@ pub fn render_order_ticket(
                         .text_color(Theme::text_primary())
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(q) = this.selected_quote().cloned() {
-                                let base = this.ticket_limit_price.unwrap_or(q.last_price);
-                                this.ticket_pricing = PricingMode::Limit;
+                                let base = this.ticket_limit_price.unwrap_or(q.last_price());
+                                this.ticket_pricing = TicketPricingMode::Limit;
                                 this.ticket_limit_price = Some(
                                     round_to_tick(base - q.price_tick, q.price_tick)
-                                        .max(q.lower_limit_price),
+                                        .max(q.tick.lower_limit_price),
                                 );
                                 cx.notify();
                             }
@@ -378,11 +384,11 @@ pub fn render_order_ticket(
                         .text_color(Theme::text_primary())
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(q) = this.selected_quote().cloned() {
-                                let base = this.ticket_limit_price.unwrap_or(q.last_price);
-                                this.ticket_pricing = PricingMode::Limit;
+                                let base = this.ticket_limit_price.unwrap_or(q.last_price());
+                                this.ticket_pricing = TicketPricingMode::Limit;
                                 this.ticket_limit_price = Some(
                                     round_to_tick(base + q.price_tick, q.price_tick)
-                                        .min(q.upper_limit_price),
+                                        .min(q.tick.upper_limit_price),
                                 );
                                 cx.notify();
                             }
@@ -712,7 +718,7 @@ pub fn render_order_ticket(
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.config.confirm_quick_actions = !this.config.confirm_quick_actions;
-                    this.config.save();
+                    this.persist_config_async();
                     cx.notify();
                 }))
                 .child(if app.config.confirm_quick_actions {

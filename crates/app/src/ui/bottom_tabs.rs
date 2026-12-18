@@ -1,7 +1,7 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
-use rapier_core::{Direction, OffsetFlag};
+use rapier_core::{Direction, OffsetFlag, OrderStatus};
 
-use crate::engine::types::{EngineCommand, OrderStatus, exchange_code};
+use crate::engine::types::{EngineCommand, order_status_label};
 use crate::ui::theme::{Theme, format_signed_money};
 use crate::ui::{BottomTab, PendingConfirmAction, RapierDeskApp};
 
@@ -169,7 +169,7 @@ fn render_position_summary(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>)
                         cx.notify();
                     }))
                     .child(cell_left(&pos.instrument_id, 86.0, Theme::text_primary(), true))
-                    .child(cell_left(exchange_code(&pos.exchange), 56.0, Theme::text_muted(), false))
+                    .child(cell_left(pos.exchange.as_code(), 56.0, Theme::text_muted(), false))
                     .child(cell_left(dir_label, 64.0, dir_color, true))
                     .child(cell_right(&pos.total_volume.to_string(), 56.0, Theme::text_primary(), true))
                     .child(cell_right(&avail.to_string(), 56.0, Theme::accent_cyan(), true))
@@ -177,14 +177,24 @@ fn render_position_summary(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>)
                     .child(cell_right(&pos.yesterday_volume.to_string(), 56.0, Theme::text_secondary(), false))
                     .child(cell_right(&pos.frozen_volume.to_string(), 56.0, Theme::accent_amber(), false))
                     .child(cell_right(&format!("{:.2}", pos.avg_open_price), 82.0, Theme::text_secondary(), false))
-                    .child(cell_right(&format!("{:.2}", pos.last_price), 82.0, Theme::text_primary(), false))
+                    .child(cell_right(
+                        &app.snapshot
+                            .quotes
+                            .iter()
+                            .find(|q| q.instrument_id == pos.instrument_id)
+                            .map(|q| format!("{:.2}", q.last_price()))
+                            .unwrap_or_else(|| "--".to_owned()),
+                        82.0,
+                        Theme::text_primary(),
+                        false,
+                    ))
                     .child(cell_right(
                         &format_signed_money(pos.position_profit),
                         112.0,
                         Theme::pnl_color(pos.position_profit),
                         true,
                     ))
-                    .child(cell_right(&format!("{:.0}", pos.margin), 104.0, Theme::text_secondary(), false))
+                    .child(cell_right(&format!("{:.0}", pos.use_margin), 104.0, Theme::text_secondary(), false))
                     .child(
                         div()
                             .w(px(136.0))
@@ -260,6 +270,14 @@ fn render_position_detail(app: &RapierDeskApp) -> AnyElement {
         rows = rows.child(empty_row("No position detail lots"));
     } else {
         for (i, d) in app.snapshot.position_details.iter().enumerate() {
+            let is_today = d.is_today();
+            let last_price_str = app
+                .snapshot
+                .quotes
+                .iter()
+                .find(|q| q.instrument_id == d.instrument_id)
+                .map(|q| format!("{:.2}", q.last_price()))
+                .unwrap_or_else(|| "--".to_owned());
             let dir_color = if d.direction == Direction::Buy {
                 Theme::up_red()
             } else {
@@ -284,9 +302,9 @@ fn render_position_detail(app: &RapierDeskApp) -> AnyElement {
                     .border_b_1()
                     .border_color(Theme::border())
                     .text_xs()
-                    .child(cell_left(&format!("#{}", d.detail_id), 64.0, Theme::text_muted(), false))
+                    .child(cell_left(&d.trade_id, 64.0, Theme::text_muted(), false))
                     .child(cell_left(&d.instrument_id, 86.0, Theme::text_primary(), true))
-                    .child(cell_left(exchange_code(&d.exchange), 56.0, Theme::text_muted(), false))
+                    .child(cell_left(d.exchange.as_code(), 56.0, Theme::text_muted(), false))
                     .child(cell_left(dir_label, 64.0, dir_color, true))
                     .child(
                         div()
@@ -296,23 +314,23 @@ fn render_position_detail(app: &RapierDeskApp) -> AnyElement {
                                     .px(px(5.0))
                                     .py(px(1.0))
                                     .rounded(px(3.0))
-                                    .bg(if d.is_today {
+                                    .bg(if is_today {
                                         Theme::accent_cyan_bg()
                                     } else {
                                         Theme::accent_amber_bg()
                                     })
-                                    .text_color(if d.is_today {
+                                    .text_color(if is_today {
                                         Theme::accent_cyan()
                                     } else {
                                         Theme::accent_amber()
                                     })
-                                    .child(if d.is_today { "Today 今仓" } else { "Yest 昨仓" }),
+                                    .child(if is_today { "Today 今仓" } else { "Yest 昨仓" }),
                             ),
                     )
                     .child(cell_left(&d.open_date, 90.0, Theme::text_secondary(), false))
                     .child(cell_right(&d.volume.to_string(), 64.0, Theme::text_primary(), true))
                     .child(cell_right(&format!("{:.2}", d.open_price), 90.0, Theme::text_secondary(), false))
-                    .child(cell_right(&format!("{:.2}", d.last_price), 90.0, Theme::text_primary(), false))
+                    .child(cell_right(&last_price_str, 90.0, Theme::text_primary(), false))
                     .child(cell_right(
                         &format_signed_money(d.position_profit),
                         120.0,
@@ -373,7 +391,7 @@ fn render_working_orders(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>) -
                     .text_xs()
                     .child(cell_left(&ord.order_ref, 84.0, Theme::text_muted(), false))
                     .child(cell_left(&ord.instrument_id, 84.0, Theme::text_primary(), true))
-                    .child(cell_left(exchange_code(&ord.exchange), 56.0, Theme::text_muted(), false))
+                    .child(cell_left(ord.exchange.as_code(), 56.0, Theme::text_muted(), false))
                     .child(cell_left(
                         if ord.direction == Direction::Buy { "BUY" } else { "SELL" },
                         54.0,
@@ -381,14 +399,14 @@ fn render_working_orders(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>) -
                         true,
                     ))
                     .child(cell_left(offset_label(ord.offset), 78.0, Theme::text_secondary(), false))
-                    .child(cell_right(&format!("{:.2}", ord.limit_price), 86.0, Theme::text_primary(), true))
+                    .child(cell_right(&format!("{:.2}", ord.limit_price()), 86.0, Theme::text_primary(), true))
                     .child(cell_right(
                         &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
                         88.0,
                         Theme::text_secondary(),
                         false,
                     ))
-                    .child(cell_left(ord.status.label(), 84.0, Theme::accent_amber(), true))
+                    .child(cell_left(order_status_label(ord.status), 84.0, Theme::accent_amber(), true))
                     .child(cell_left(&ord.insert_time, 76.0, Theme::text_muted(), false))
                     .child(
                         div()
@@ -448,12 +466,12 @@ fn render_all_orders(app: &RapierDeskApp) -> AnyElement {
     } else {
         for (i, ord) in app.snapshot.all_orders.iter().take(8).enumerate() {
             let status_color = match ord.status {
-                OrderStatus::Filled => Theme::down_green(),
-                OrderStatus::Working | OrderStatus::PartiallyFilled | OrderStatus::Pending => {
-                    Theme::accent_amber()
-                }
-                OrderStatus::Cancelled => Theme::text_muted(),
-                OrderStatus::Rejected => Theme::up_red(),
+                OrderStatus::AllTraded => Theme::down_green(),
+                OrderStatus::Accepted
+                | OrderStatus::PartTradedQueueing
+                | OrderStatus::PendingSubmit => Theme::accent_amber(),
+                OrderStatus::Canceled | OrderStatus::PartTradedNotQueueing => Theme::text_muted(),
+                OrderStatus::Rejected | OrderStatus::Unknown => Theme::up_red(),
             };
             rows = rows.child(
                 div()
@@ -482,14 +500,14 @@ fn render_all_orders(app: &RapierDeskApp) -> AnyElement {
                         true,
                     ))
                     .child(cell_left(offset_label(ord.offset), 78.0, Theme::text_secondary(), false))
-                    .child(cell_right(&format!("{:.2}", ord.limit_price), 86.0, Theme::text_primary(), false))
+                    .child(cell_right(&format!("{:.2}", ord.limit_price()), 86.0, Theme::text_primary(), false))
                     .child(cell_right(
                         &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
                         88.0,
                         Theme::text_secondary(),
                         false,
                     ))
-                    .child(cell_left(ord.status.label(), 80.0, status_color, true))
+                    .child(cell_left(order_status_label(ord.status), 80.0, status_color, true))
                     .child(cell_left(&ord.insert_time, 76.0, Theme::text_muted(), false))
                     .child(cell_left(&ord.status_msg, 280.0, Theme::text_secondary(), false)),
             );
@@ -515,7 +533,7 @@ fn render_trades(app: &RapierDeskApp) -> AnyElement {
         ("Offset", 78.0, false),
         ("Fill Price", 90.0, true),
         ("Volume", 64.0, true),
-        ("Commission", 84.0, true),
+        ("Date", 84.0, true),
         ("Time (CST)", 84.0, true),
     ]);
 
@@ -541,7 +559,7 @@ fn render_trades(app: &RapierDeskApp) -> AnyElement {
                     .child(cell_left(&t.trade_id, 86.0, Theme::accent_cyan(), false))
                     .child(cell_left(&t.order_ref, 84.0, Theme::text_muted(), false))
                     .child(cell_left(&t.instrument_id, 84.0, Theme::text_primary(), true))
-                    .child(cell_left(exchange_code(&t.exchange), 56.0, Theme::text_muted(), false))
+                    .child(cell_left(t.exchange.as_code(), 56.0, Theme::text_muted(), false))
                     .child(cell_left(
                         if t.direction == Direction::Buy { "BUY" } else { "SELL" },
                         54.0,
@@ -555,7 +573,7 @@ fn render_trades(app: &RapierDeskApp) -> AnyElement {
                     .child(cell_left(offset_label(t.offset), 78.0, Theme::text_secondary(), false))
                     .child(cell_right(&format!("{:.2}", t.price), 90.0, Theme::text_primary(), true))
                     .child(cell_right(&t.volume.to_string(), 64.0, Theme::text_primary(), true))
-                    .child(cell_right(&format!("{:.2}", t.commission), 84.0, Theme::text_muted(), false))
+                    .child(cell_right(&t.trade_date, 84.0, Theme::text_muted(), false))
                     .child(cell_right(&t.trade_time, 84.0, Theme::text_secondary(), false)),
             );
         }
