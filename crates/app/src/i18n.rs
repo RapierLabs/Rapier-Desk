@@ -217,6 +217,28 @@ mod tests {
         "tabs.action.close_short",
         "tabs.action.reverse",
         "tabs.action.cancel",
+        // chart.yml
+        "chart.back_to_quotes",
+        "chart.reset_view",
+        "chart.empty",
+        "chart.double_click_hint",
+        "chart.period.timeshare",
+        "chart.period.1m",
+        "chart.period.3m",
+        "chart.period.5m",
+        "chart.period.15m",
+        "chart.period.30m",
+        "chart.period.60m",
+        "chart.hud.time",
+        "chart.hud.price",
+        "chart.hud.avg",
+        "chart.hud.open",
+        "chart.hud.high",
+        "chart.hud.low",
+        "chart.hud.close",
+        "chart.hud.vol",
+        "chart.hud.chg",
+        "chart.hud.pre_settle",
     ];
 
     #[test]

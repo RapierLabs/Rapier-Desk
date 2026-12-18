@@ -8,6 +8,7 @@ use crate::engine::state::shanghai_clock_str;
 use crate::engine::types::{EngineCommand, NoticeLevel, SessionPhase};
 use crate::ui::RapierDeskApp;
 use crate::ui::bottom_tabs::render_bottom_tabs;
+use crate::ui::chart_panel::render_chart_panel;
 use crate::ui::depth_panel::render_depth_panel;
 use crate::ui::order_ticket::render_order_ticket;
 use crate::ui::quote_board::render_quote_board;
@@ -20,7 +21,11 @@ pub fn render_workspace(
 ) -> AnyElement {
     let theme = Theme::current();
     let top_strip = render_top_account_strip(app, &theme, cx);
-    let quote_board = render_quote_board(app, window, cx);
+    let main_left = if app.show_chart {
+        render_chart_panel(app, window, cx)
+    } else {
+        render_quote_board(app, window, cx)
+    };
     let depth_panel = render_depth_panel(app, window, cx);
     let order_ticket = render_order_ticket(app, window, cx);
     let bottom_tabs = render_bottom_tabs(app, window, cx);
@@ -32,7 +37,7 @@ pub fn render_workspace(
         .w_full()
         .gap(px(6.0))
         .overflow_hidden()
-        .child(quote_board)
+        .child(main_left)
         .child(
             div()
                 .flex()

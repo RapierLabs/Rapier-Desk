@@ -101,9 +101,21 @@ pub fn render_quote_board(
 
     filter_bar = filter_bar.child(pills).child(
         div()
-            .text_xs()
-            .text_color(theme.text_muted)
-            .child(t!("quote.contracts_count", count = row_count).into_owned()),
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(t!("chart.double_click_hint").into_owned()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(t!("quote.contracts_count", count = row_count).into_owned()),
+            ),
     );
 
     // Table column header
@@ -234,8 +246,12 @@ fn render_quote_row(
         .hover(move |s| s.bg(row_hover))
         .cursor_pointer()
         .text_xs()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_instrument(&inst_id);
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                this.open_chart_for(&inst_id);
+            } else {
+                this.select_instrument(&inst_id);
+            }
             cx.notify();
         }))
         .child(

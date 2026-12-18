@@ -1,0 +1,67 @@
+_version: 2
+
+chart.back_to_quotes:
+  zh-CN: "← 返回行情"
+  en: "← Quotes"
+chart.reset_view:
+  zh-CN: "重置视图"
+  en: "Reset"
+chart.empty:
+  zh-CN: "暂无该合约日内行情数据"
+  en: "No intraday chart data available"
+chart.double_click_hint:
+  zh-CN: "双击合约查看分时 / K 线"
+  en: "Double-click row for Chart"
+
+chart.period.timeshare:
+  zh-CN: "分时"
+  en: "Intraday"
+chart.period.1m:
+  zh-CN: "1分"
+  en: "1m"
+chart.period.3m:
+  zh-CN: "3分"
+  en: "3m"
+chart.period.5m:
+  zh-CN: "5分"
+  en: "5m"
+chart.period.15m:
+  zh-CN: "15分"
+  en: "15m"
+chart.period.30m:
+  zh-CN: "30分"
+  en: "30m"
+chart.period.60m:
+  zh-CN: "60分"
+  en: "60m"
+
+chart.hud.time:
+  zh-CN: "时间"
+  en: "Time"
+chart.hud.price:
+  zh-CN: "现价"
+  en: "Price"
+chart.hud.avg:
+  zh-CN: "均价"
+  en: "VWAP"
+chart.hud.open:
+  zh-CN: "开"
+  en: "O"
+chart.hud.high:
+  zh-CN: "高"
+  en: "H"
+chart.hud.low:
+  zh-CN: "低"
+  en: "L"
+chart.hud.close:
+  zh-CN: "收"
+  en: "C"
+chart.hud.vol:
+  zh-CN: "量"
+  en: "Vol"
+chart.hud.chg:
+  zh-CN: "涨跌"
+  en: "Chg"
+chart.hud.pre_settle:
+  zh-CN: "昨结"
+  en: "PreSettle"

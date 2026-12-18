@@ -266,8 +266,12 @@ fn render_position_summary(
                     .border_color(theme.border)
                     .hover(move |s| s.bg(row_hover))
                     .text_xs()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_instrument(&inst_sel);
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                        if event.click_count() >= 2 {
+                            this.open_chart_for(&inst_sel);
+                        } else {
+                            this.select_instrument(&inst_sel);
+                        }
                         cx.notify();
                     }))
                     .child(cell_left(&row_data.instrument_id, 86.0, theme.text_primary, true))

@@ -1,4 +1,5 @@
 mod bottom_tabs;
+mod chart_panel;
 mod depth_panel;
 mod login;
 mod order_ticket;
@@ -10,15 +11,16 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Point, SharedString,
+    Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::theme::Theme as KitTheme;
 use rapier_core::{
-    AppConfig, BrokerConfig, Direction, Exchange, Instrument, LocalePreference, ThemePreference,
+    AppConfig, BrokerConfig, ChartPeriod, Direction, Exchange, Instrument, LocalePreference,
+    ThemePreference,
 };
 use rust_i18n::t;
 
@@ -158,6 +160,16 @@ pub struct RapierDeskApp {
     pub selected_instrument: String,
     pub active_bottom_tab: BottomTab,
 
+    // Intraday chart state (opened on contract double-click)
+    pub show_chart: bool,
+    pub chart_period: ChartPeriod,
+    pub chart_visible_bars: usize,
+    pub chart_pan_offset: usize,
+    pub chart_hover_pos: Option<Point<Pixels>>,
+    pub chart_drag_start_x: Option<Pixels>,
+    pub chart_drag_start_pan: usize,
+    pub chart_last_bounds: Option<Bounds<Pixels>>,
+
     // Order ticket state
     pub ticket_direction: Direction,
     pub ticket_offset: OffsetMode,
@@ -176,6 +188,7 @@ impl RapierDeskApp {
         snap_rx: Receiver<UiSnapshot>,
         config: AppConfig,
         auto_login_sim: bool,
+        initial_chart: Option<ChartPeriod>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -325,6 +338,14 @@ impl RapierDeskApp {
             exchange_filter: ExchangeFilter::All,
             selected_instrument: "rb2510".to_owned(),
             active_bottom_tab: BottomTab::PositionSummary,
+            show_chart: initial_chart.is_some(),
+            chart_period: initial_chart.unwrap_or(ChartPeriod::Timeshare),
+            chart_visible_bars: 80,
+            chart_pan_offset: 0,
+            chart_hover_pos: None,
+            chart_drag_start_x: None,
+            chart_drag_start_pan: 0,
+            chart_last_bounds: None,
             ticket_direction: Direction::Buy,
             ticket_offset: OffsetMode::Auto,
             ticket_pricing: TicketPricingMode::Counterparty,
@@ -338,6 +359,11 @@ impl RapierDeskApp {
 
         if auto_login_sim {
             app.submit_sim_login();
+        }
+        if initial_chart.is_some() {
+            app.send_cmd(EngineCommand::SelectChartContract {
+                instrument_id: app.selected_instrument.clone(),
+            });
         }
 
         app
@@ -528,6 +554,17 @@ impl RapierDeskApp {
         }
     }
 
+    pub fn open_chart_for(&mut self, inst_id: &str) {
+        self.select_instrument(inst_id);
+        self.show_chart = true;
+        self.chart_pan_offset = 0;
+        self.chart_hover_pos = None;
+        self.chart_drag_start_x = None;
+        self.send_cmd(EngineCommand::SelectChartContract {
+            instrument_id: inst_id.to_owned(),
+        });
+    }
+
     pub fn submit_login(&mut self, cx: &App) {
         let broker = self.selected_broker();
         let user_id = self.user_id_input.read(cx).value().trim().to_owned();
@@ -673,7 +710,11 @@ impl RapierDeskApp {
                 cx.notify();
             }
             "escape" => {
-                self.pending_confirm = None;
+                if self.pending_confirm.is_some() {
+                    self.pending_confirm = None;
+                } else if self.show_chart {
+                    self.show_chart = false;
+                }
                 cx.notify();
             }
             "1" => {
@@ -765,6 +806,7 @@ pub fn run(
     snap_rx: Receiver<UiSnapshot>,
     config: AppConfig,
     auto_login_sim: bool,
+    initial_chart: Option<ChartPeriod>,
 ) {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -784,7 +826,15 @@ pub fn run(
                 cx,
                 move |window, cx| {
                     cx.new(|cx| {
-                        RapierDeskApp::new(cmd_tx_win, snap_rx, config, auto_login_sim, window, cx)
+                        RapierDeskApp::new(
+                            cmd_tx_win,
+                            snap_rx,
+                            config,
+                            auto_login_sim,
+                            initial_chart,
+                            window,
+                            cx,
+                        )
                     })
                 },
             )
@@ -801,6 +851,7 @@ pub fn capture_screenshot(
     snap_rx: Receiver<UiSnapshot>,
     config: AppConfig,
     auto_login_sim: bool,
+    initial_chart: Option<ChartPeriod>,
     out_path: &str,
 ) {
     use std::sync::Arc;
@@ -827,7 +878,15 @@ pub fn capture_screenshot(
     let window = cx
         .open_window(size(px(1420.0), px(880.0)), move |window, cx| {
             let view = cx.new(|cx| {
-                RapierDeskApp::new(cmd_tx_win, snap_rx, config, auto_login_sim, window, cx)
+                RapierDeskApp::new(
+                    cmd_tx_win,
+                    snap_rx,
+                    config,
+                    auto_login_sim,
+                    initial_chart,
+                    window,
+                    cx,
+                )
             });
             cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
         })
