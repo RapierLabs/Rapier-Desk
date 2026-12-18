@@ -16,8 +16,8 @@ pub use broker_xml::{
     parse_brokers_xml_bytes, parse_brokers_xml_file,
 };
 pub use config::{
-    APP_DIR_NAME, AppConfig, AppConfigStore, ConfigFormat, LayoutConfig, PlatformKind,
-    default_app_data_dir, resolve_platform_app_data_dir,
+    APP_DIR_NAME, AppConfig, AppConfigStore, ConfigFormat, LayoutConfig, LocalePreference,
+    PlatformKind, ThemePreference, default_app_data_dir, resolve_platform_app_data_dir,
 };
 pub use error::CoreError;
 pub use model::{

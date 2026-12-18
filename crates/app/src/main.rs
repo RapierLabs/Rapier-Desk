@@ -1,6 +1,9 @@
 mod engine;
+mod i18n;
 mod logging;
 mod ui;
+
+rust_i18n::i18n!("locales", fallback = "zh-CN");
 
 use rapier_core::{AppConfig, AppConfigStore, default_app_data_dir};
 

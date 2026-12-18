@@ -1,0 +1,92 @@
+_version: 2
+
+ticket.title:
+  zh-CN: "下单板"
+  en: "ORDER TICKET"
+ticket.td_yd_badge:
+  zh-CN: "今/昨"
+  en: "TD/YD"
+ticket.no_contract:
+  zh-CN: "未选合约"
+  en: "No Contract"
+ticket.contract_meta:
+  zh-CN: "%{exch} · 跳动 %{tick} · x%{mult}"
+  en: "%{exch} · Tick %{tick} · x%{mult}"
+ticket.buy:
+  zh-CN: "买多 (F1)"
+  en: "BUY (F1)"
+ticket.sell:
+  zh-CN: "卖空 (F2)"
+  en: "SELL (F2)"
+ticket.auto_priority_label:
+  zh-CN: "上期/能源自动平仓优先"
+  en: "SHFE/INE Auto Priority"
+ticket.priority_yd_first:
+  zh-CN: "先平昨"
+  en: "Yd First"
+ticket.priority_td_first:
+  zh-CN: "先平今"
+  en: "Td First"
+ticket.pricing.counterparty:
+  zh-CN: "对手价"
+  en: "Counterparty"
+ticket.pricing.queue:
+  zh-CN: "排队价"
+  en: "Queue"
+ticket.pricing.market:
+  zh-CN: "市价"
+  en: "Market"
+ticket.pricing.limit:
+  zh-CN: "限价"
+  en: "Limit"
+ticket.price:
+  zh-CN: "价格"
+  en: "Price"
+ticket.slippage:
+  zh-CN: "滑点"
+  en: "Slip"
+ticket.lots:
+  zh-CN: "手数"
+  en: "Lots"
+ticket.max_lots:
+  zh-CN: "上限 %{max}"
+  en: "Max %{max}"
+ticket.pending:
+  zh-CN: "委托中..."
+  en: "PENDING..."
+ticket.submit_buy:
+  zh-CN: "买入 %{instrument} x%{volume} (%{offset})"
+  en: "BUY %{instrument} x%{volume} (%{offset})"
+ticket.submit_sell:
+  zh-CN: "卖出 %{instrument} x%{volume} (%{offset})"
+  en: "SELL %{instrument} x%{volume} (%{offset})"
+ticket.cancel_contract:
+  zh-CN: "撤当前合约"
+  en: "Cancel Contract"
+ticket.cancel_all:
+  zh-CN: "全撤"
+  en: "Cancel All"
+ticket.reverse:
+  zh-CN: "反手"
+  en: "Reverse"
+ticket.close_all:
+  zh-CN: "全平"
+  en: "Close All"
+ticket.double_confirm_guard:
+  zh-CN: "快捷操作二次确认"
+  en: "Double-Confirm Guard"
+ticket.confirm_prompt:
+  zh-CN: "确认执行：%{action}？"
+  en: "Confirm: %{action}?"
+ticket.confirm_cancel_contract:
+  zh-CN: "撤销 %{contract} 全部挂单"
+  en: "Cancel all %{contract} orders"
+ticket.confirm_cancel_all:
+  zh-CN: "撤销全部活动挂单"
+  en: "Cancel ALL working orders"
+ticket.confirm_reverse:
+  zh-CN: "反手 %{contract} %{dir}仓"
+  en: "Reverse %{contract} %{dir} position"
+ticket.confirm_close_all:
+  zh-CN: "市价全平所有持仓"
+  en: "Close ALL open positions"

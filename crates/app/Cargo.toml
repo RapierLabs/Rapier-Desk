@@ -12,6 +12,7 @@ gpui = "0.3"
 gpui-kit = "1.0"
 rapier-core.workspace = true
 rapier-ctp-bridge.workspace = true
+rust-i18n = "4"
 tracing.workspace = true
 tracing-appender = "0.2"
 tracing-subscriber.workspace = true

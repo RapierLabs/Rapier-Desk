@@ -59,6 +59,46 @@ pub fn resolve_platform_app_data_dir(platform: PlatformKind, home_or_base: &Path
     }
 }
 
+/// User-selected visual theme mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    #[default]
+    #[serde(alias = "Dark")]
+    Dark,
+    #[serde(alias = "Light")]
+    Light,
+}
+
+/// User-selected UI display locale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalePreference {
+    #[default]
+    #[serde(rename = "zh-CN", alias = "zh_cn", alias = "ZhCn")]
+    ZhCn,
+    #[serde(rename = "en", alias = "En")]
+    En,
+}
+
+impl LocalePreference {
+    /// Canonical BCP-47 locale code used by `rust-i18n` (`"zh-CN"` or `"en"`).
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+            Self::En => "en",
+        }
+    }
+
+    /// Parse from a BCP-47 / locale code string, defaulting to [`LocalePreference::ZhCn`].
+    pub fn from_code(code: &str) -> Self {
+        if code.eq_ignore_ascii_case("en") || code.to_ascii_lowercase().starts_with("en-") {
+            Self::En
+        } else {
+            Self::ZhCn
+        }
+    }
+}
+
 /// Serialization format for persisted application configuration.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConfigFormat {
@@ -157,6 +197,10 @@ pub struct AppConfig {
     #[serde(default = "default_ui_refresh_interval_ms")]
     pub ui_refresh_interval_ms: u64,
     #[serde(default)]
+    pub theme_mode: ThemePreference,
+    #[serde(default)]
+    pub locale: LocalePreference,
+    #[serde(default)]
     pub layout: LayoutConfig,
 }
 
@@ -186,6 +230,8 @@ impl Default for AppConfig {
             last_server_name: None,
             brokers_xml_path: None,
             ui_refresh_interval_ms: default_ui_refresh_interval_ms(),
+            theme_mode: ThemePreference::default(),
+            locale: LocalePreference::default(),
             layout: LayoutConfig::default(),
         }
     }

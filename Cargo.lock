@@ -5970,6 +5970,7 @@ dependencies = [
  "gpui-kit",
  "rapier-core",
  "rapier-ctp-bridge",
+ "rust-i18n",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
