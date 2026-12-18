@@ -505,6 +505,88 @@ fn shfe_ine_auto_offset_splitting_yesterday_vs_today_first() {
 }
 
 #[test]
+fn shfe_ine_auto_offset_caps_close_at_total_available_when_frozen_is_aggregate() {
+    // Aggregate CTP position row where only total `frozen_volume` is populated
+    // (`today_frozen == 0`, `yesterday_frozen == 0`, `available_volume == 6`).
+    let agg_pos = PositionSummary {
+        instrument_id: "rb2510".to_owned(),
+        exchange: Exchange::SHFE,
+        direction: Direction::Buy,
+        total_volume: 10,
+        today_volume: 5,
+        yesterday_volume: 5,
+        frozen_volume: 4,
+        today_frozen: 0,
+        yesterday_frozen: 0,
+        avg_open_price: 3500.0,
+        position_profit: 0.0,
+        use_margin: 0.0,
+    };
+
+    // Requesting 8 lots with CloseYesterdayFirst must close at most 6 (5 yd + 1 td) and open 2.
+    let slices_yd = plan_order_offsets(
+        &Exchange::SHFE,
+        Direction::Sell,
+        OffsetIntent::Auto(AutoOffsetPriority::CloseYesterdayFirst),
+        8,
+        Some(&agg_pos),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        slices_yd,
+        vec![
+            OrderSlice {
+                direction: Direction::Sell,
+                offset: OffsetFlag::CloseYesterday,
+                volume: 5
+            },
+            OrderSlice {
+                direction: Direction::Sell,
+                offset: OffsetFlag::CloseToday,
+                volume: 1
+            },
+            OrderSlice {
+                direction: Direction::Sell,
+                offset: OffsetFlag::Open,
+                volume: 2
+            },
+        ]
+    );
+
+    // Same with CloseTodayFirst on INE: 5 td + 1 yd + 2 open.
+    let slices_td = plan_order_offsets(
+        &Exchange::INE,
+        Direction::Sell,
+        OffsetIntent::Auto(AutoOffsetPriority::CloseTodayFirst),
+        8,
+        Some(&agg_pos),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        slices_td,
+        vec![
+            OrderSlice {
+                direction: Direction::Sell,
+                offset: OffsetFlag::CloseToday,
+                volume: 5
+            },
+            OrderSlice {
+                direction: Direction::Sell,
+                offset: OffsetFlag::CloseYesterday,
+                volume: 1
+            },
+            OrderSlice {
+                direction: Direction::Sell,
+                offset: OffsetFlag::Open,
+                volume: 2
+            },
+        ]
+    );
+}
+
+#[test]
 fn non_shfe_offset_and_guardrails_and_quick_actions() {
     let dce_pos = PositionSummary {
         instrument_id: "m2509".to_owned(),

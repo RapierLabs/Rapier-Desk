@@ -269,17 +269,22 @@ pub fn plan_order_offsets(
                         ),
                     };
 
-                    let take_first = remaining.min(first_avail);
+                    // Cap total closed volume at `p.available_volume()` so aggregate CTP rows
+                    // where `frozen_volume > today_frozen + yesterday_frozen` never over-close.
+                    let mut close_budget = remaining.min(p.available_volume());
+
+                    let take_first = close_budget.min(first_avail);
                     if take_first > 0 {
                         slices.push(OrderSlice {
                             direction,
                             offset: first_flag,
                             volume: take_first,
                         });
+                        close_budget -= take_first;
                         remaining -= take_first;
                     }
 
-                    let take_second = remaining.min(second_avail);
+                    let take_second = close_budget.min(second_avail);
                     if take_second > 0 {
                         slices.push(OrderSlice {
                             direction,
