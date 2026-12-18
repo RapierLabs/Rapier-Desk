@@ -3,7 +3,7 @@
 ## ADR-001: Native UI Framework Selection (GPUI)
 - **Status**: Accepted
 - **Context**: The goal is to build a cross-platform desktop futures trading terminal (targeting macOS first) with 120Hz responsiveness and a tactile feel aligned with Q7.
-- **Decision**: Use **GPUI** (standalone Apache-2.0 crate) together with `gpui-component` for standard desktop controls (inputs, tabs, split panes, virtualized tables), while reserving custom low-level `Element`/`canvas` drawing for high-frequency charts and order books.
+- **Decision**: Use **GPUI** together with **`gpui-kit`** (bundling `gpui`, `gpui-base`, `gpui-component`, and `gpui-kit-assets`, Apache-2.0) for all standard desktop controls (`Input`, `Select`, `Button`, `TabBar`, modals, virtualized lists), while reserving custom low-level `Element`/`canvas` drawing strictly for high-frequency charts and order books.
 - **Consequences**:
   - *Pros*: Native GPU-accelerated 120 FPS rendering, low memory footprint, pure Rust toolchain.
   - *Cons*: Smaller ecosystem and training corpus for AI-assisted coding compared to web stacks; custom candlestick viewport/crosshair interactions require manual implementation.

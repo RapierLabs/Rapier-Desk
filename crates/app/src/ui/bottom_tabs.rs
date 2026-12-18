@@ -1,4 +1,6 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::tab::{Tab, TabBar};
 use rapier_core::{Direction, OffsetFlag, OrderStatus};
 
 use crate::engine::types::{EngineCommand, order_status_label};
@@ -6,11 +8,11 @@ use crate::ui::theme::{Theme, format_signed_money};
 use crate::ui::{BottomTab, PendingConfirmAction, RapierDeskApp};
 
 const TABS: &[(BottomTab, &str)] = &[
-    (BottomTab::PositionSummary, "1 Position Summary 持仓汇总"),
-    (BottomTab::PositionDetail, "2 Position Detail 持仓明细"),
-    (BottomTab::WorkingOrders, "3 Working Orders 挂单"),
-    (BottomTab::AllOrders, "4 All Orders 委托"),
-    (BottomTab::Trades, "5 Trades 成交"),
+    (BottomTab::PositionSummary, "1 持仓汇总"),
+    (BottomTab::PositionDetail, "2 持仓明细"),
+    (BottomTab::WorkingOrders, "3 活动挂单"),
+    (BottomTab::AllOrders, "4 全部委托"),
+    (BottomTab::Trades, "5 成交记录"),
 ];
 
 pub fn render_bottom_tabs(
@@ -26,66 +28,17 @@ pub fn render_bottom_tabs(
         app.snapshot.trades.len(),
     ];
 
-    let mut tab_bar = div()
-        .flex()
-        .items_center()
-        .h(px(30.0))
-        .px(px(6.0))
-        .gap(px(4.0))
-        .bg(Theme::bg_header())
-        .border_b_1()
-        .border_color(Theme::border());
-
-    for (idx, &(tab, label)) in TABS.iter().enumerate() {
-        let active = app.active_bottom_tab == tab;
-        let count = counts[idx];
-        tab_bar = tab_bar.child(
-            div()
-                .id(SharedString::from(format!("bottom-tab-{idx}")))
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(9.0))
-                .h(px(24.0))
-                .rounded(px(3.0))
-                .cursor_pointer()
-                .text_xs()
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .bg(if active {
-                    Theme::accent_cyan_bg()
-                } else {
-                    Theme::bg_panel()
-                })
-                .border_1()
-                .border_color(if active {
-                    Theme::accent_cyan()
-                } else {
-                    Theme::border()
-                })
-                .text_color(if active {
-                    Theme::accent_cyan()
-                } else {
-                    Theme::text_secondary()
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.active_bottom_tab = tab;
-                    cx.notify();
-                }))
-                .child(label)
-                .child(
-                    div()
-                        .px(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(Theme::bg_panel_alt())
-                        .text_color(Theme::text_muted())
-                        .child(count.to_string()),
-                ),
-        );
-    }
+    let tab_bar = TabBar::new("bottom-dock-tabs")
+        .underline()
+        .small()
+        .selected_index(app.active_bottom_tab.index())
+        .on_click(cx.listener(|this, idx: &usize, _, cx| {
+            this.active_bottom_tab = BottomTab::from_index(*idx);
+            cx.notify();
+        }))
+        .children(TABS.iter().enumerate().map(|(idx, &(_, label))| {
+            Tab::new().label(format!("{label} ({})", counts[idx]))
+        }));
 
     let body = match app.active_bottom_tab {
         BottomTab::PositionSummary => render_position_summary(app, cx),

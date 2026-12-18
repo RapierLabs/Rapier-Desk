@@ -1,4 +1,6 @@
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button;
 
 use crate::engine::state::shanghai_clock_str;
 use crate::engine::types::{EngineCommand, NoticeLevel};
@@ -176,6 +178,11 @@ fn render_top_account_strip(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>
                     Theme::pnl_color(acc.position_profit),
                 ))
                 .child(metric_block(
+                    "Fee 手续费",
+                    format_money(acc.commission),
+                    Theme::text_secondary(),
+                ))
+                .child(metric_block(
                     "Risk 风险度",
                     format!("{risk_pct:.1}%"),
                     if risk_pct > 75.0 {
@@ -213,25 +220,24 @@ fn render_top_account_strip(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>
                         ),
                 )
                 .child(
-                    div()
-                        .id("btn-top-logout")
-                        .px(px(8.0))
-                        .h(px(26.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .bg(Theme::bg_input())
-                        .border_1()
-                        .border_color(Theme::border_strong())
-                        .hover(|s| s.border_color(Theme::up_red()))
-                        .text_xs()
-                        .text_color(Theme::text_secondary())
+                    Button::new("btn-top-refresh-account")
+                        .outline()
+                        .xsmall()
+                        .label("刷新资金")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send_cmd(EngineCommand::RefreshAccount);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("btn-top-logout")
+                        .outline()
+                        .xsmall()
+                        .label("退出")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send_cmd(EngineCommand::Disconnect);
                             cx.notify();
-                        }))
-                        .child("Logout"),
+                        })),
                 ),
         )
         .into_any_element()

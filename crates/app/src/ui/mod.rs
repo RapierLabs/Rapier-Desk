@@ -10,16 +10,21 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, Window,
+    WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
+use gpui_kit::component::theme::{Theme as KitTheme, ThemeMode};
 use rapier_core::{AppConfig, BrokerConfig, Direction, Exchange, Instrument};
 
-use crate::engine::brokers::builtin_simulation_broker;
+use crate::engine::brokers::{SIM_BROKER_ID, builtin_simulation_broker, default_brokers_xml_path};
 use crate::engine::types::{
     EngineCommand, LoginCommand, OffsetMode, OrderSubmitCommand, QuoteRow, SessionPhase,
     TicketPricingMode, UiSnapshot,
 };
+use crate::ui::login::{BrokerOption, ServerOption};
 
 /// Exchange filter pills on the Quote Board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,15 +62,28 @@ pub enum BottomTab {
     Trades,
 }
 
-/// Which text input field on Login / Password modal currently receives keystrokes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActiveInputField {
-    BrokersXmlPath,
-    UserId,
-    Password,
-    AppId,
-    AuthCode,
-    NewPassword,
+impl BottomTab {
+    pub const ALL: [Self; 5] = [
+        Self::PositionSummary,
+        Self::PositionDetail,
+        Self::WorkingOrders,
+        Self::AllOrders,
+        Self::Trades,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::PositionSummary => 0,
+            Self::PositionDetail => 1,
+            Self::WorkingOrders => 2,
+            Self::AllOrders => 3,
+            Self::Trades => 4,
+        }
+    }
+
+    pub fn from_index(idx: usize) -> Self {
+        Self::ALL.get(idx).copied().unwrap_or(Self::PositionSummary)
+    }
 }
 
 /// Destructive quick action awaiting inline double-confirmation.
@@ -93,23 +111,32 @@ impl PendingConfirmAction {
 /// Strictly separated from the background engine thread:
 /// - Never blocks, performs sync disk I/O, or acquires engine locks inside `Render::render` or event handlers.
 /// - Drains coalesced `UiSnapshot`s on a fixed 16-33ms async timer loop (`cx.background_executor().timer`).
+/// - Standard desktop controls (Input, Select, Button, TabBar) are powered by `gpui-kit`.
 pub struct RapierDeskApp {
     cmd_tx: Sender<EngineCommand>,
     focus_handle: FocusHandle,
+    _subscriptions: Vec<Subscription>,
 
     pub config: AppConfig,
     pub snapshot: UiSnapshot,
 
-    // Login & modal fields
+    // gpui-kit standard login controls
+    pub user_id_input: Entity<InputState>,
+    pub password_input: Entity<InputState>,
+    pub auth_code_input: Entity<InputState>,
+    pub app_id_input: Entity<InputState>,
+    pub brokers_xml_input: Entity<InputState>,
+    pub new_password_input: Entity<InputState>,
+    pub broker_select: Entity<SelectState<SearchableVec<BrokerOption>>>,
+    pub server_select: Entity<SelectState<SearchableVec<ServerOption>>>,
+
     pub login_broker_idx: usize,
-    pub brokers_xml_path: String,
-    pub login_user_id: String,
-    pub login_password: String,
-    pub login_app_id: String,
-    pub login_auth_code: String,
+    pub login_server_idx: usize,
     pub simulate_pwd_change: bool,
-    pub new_password_input: String,
-    pub active_input: Option<ActiveInputField>,
+    broker_restored_from_config: bool,
+    brokers_dirty: bool,
+    servers_dirty: bool,
+    last_broker_count: usize,
     auto_confirm_settlement: bool,
 
     // Trading workspace state
@@ -135,6 +162,7 @@ impl RapierDeskApp {
         snap_rx: Receiver<UiSnapshot>,
         config: AppConfig,
         auto_login_sim: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
@@ -172,28 +200,109 @@ impl RapierDeskApp {
         })
         .detach();
 
-        let brokers_xml_path = config
+        let default_xml_path = config
             .brokers_xml_path
-            .as_ref()
+            .clone()
+            .or_else(default_brokers_xml_path)
             .map(|p| p.display().to_string())
             .unwrap_or_default();
+
+        let user_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("请输入资金账号"));
+        let password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("请输入交易密码")
+                .masked(true)
+        });
+        let auth_code_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("请输入期货公司授权码"));
+        let app_id_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("例如 client_rapier_1.0"));
+        let brokers_xml_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("assets/broker.xml")
+                .default_value(default_xml_path)
+        });
+        let new_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("请输入新密码 (至少 6 位)")
+                .masked(true)
+        });
+
+        let initial_snap = UiSnapshot::default();
+        let initial_brokers = build_broker_options(&initial_snap.brokers);
+        let initial_servers = build_server_options(
+            initial_snap
+                .brokers
+                .first()
+                .cloned()
+                .unwrap_or_else(builtin_simulation_broker)
+                .servers
+                .as_slice(),
+        );
+
+        let broker_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(initial_brokers),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
+        let server_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(initial_servers),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+        });
+
+        let sub_broker = cx.subscribe(
+            &broker_select,
+            |this, _select, event: &SelectEvent<SearchableVec<BrokerOption>>, cx| {
+                if let SelectEvent::Confirm(Some(idx)) = event {
+                    this.login_broker_idx = *idx;
+                    this.login_server_idx = 0;
+                    this.servers_dirty = true;
+                    cx.notify();
+                }
+            },
+        );
+        let sub_server = cx.subscribe(
+            &server_select,
+            |this, _select, event: &SelectEvent<SearchableVec<ServerOption>>, cx| {
+                if let SelectEvent::Confirm(Some(idx)) = event {
+                    this.login_server_idx = *idx;
+                    cx.notify();
+                }
+            },
+        );
+
         let ticket_volume = config.default_order_volume.max(1);
         let ticket_slippage_ticks = config.default_slippage_ticks;
 
         let mut app = Self {
             cmd_tx,
             focus_handle,
+            _subscriptions: vec![sub_broker, sub_server],
             config,
-            snapshot: UiSnapshot::default(),
+            snapshot: initial_snap,
+            user_id_input,
+            password_input,
+            auth_code_input,
+            app_id_input,
+            brokers_xml_input,
+            new_password_input,
+            broker_select,
+            server_select,
             login_broker_idx: 0,
-            brokers_xml_path,
-            login_user_id: "88001234".to_owned(),
-            login_password: "sim-password".to_owned(),
-            login_app_id: "rapier_desk_mvp".to_owned(),
-            login_auth_code: "0000000000000000".to_owned(),
+            login_server_idx: 0,
             simulate_pwd_change: false,
-            new_password_input: String::new(),
-            active_input: None,
+            broker_restored_from_config: false,
+            brokers_dirty: true,
+            servers_dirty: true,
+            last_broker_count: 0,
             auto_confirm_settlement: auto_login_sim,
             exchange_filter: ExchangeFilter::All,
             selected_instrument: "rb2510".to_owned(),
@@ -210,7 +319,7 @@ impl RapierDeskApp {
         };
 
         if auto_login_sim {
-            app.submit_login();
+            app.submit_sim_login();
         }
 
         app
@@ -243,7 +352,58 @@ impl RapierDeskApp {
             self.selected_instrument = snap.quotes[0].instrument_id.clone();
         }
 
+        let brokers_changed = snap.brokers.len() != self.last_broker_count
+            || snap.brokers.first().map(|b| b.broker_id.as_str())
+                != self.snapshot.brokers.first().map(|b| b.broker_id.as_str());
+
+        if !self.broker_restored_from_config && !snap.brokers.is_empty() {
+            self.broker_restored_from_config = true;
+            if let Some(last_id) = &self.config.last_broker_id
+                && last_id != SIM_BROKER_ID
+                && let Some(idx) = snap.brokers.iter().position(|b| &b.broker_id == last_id)
+            {
+                self.login_broker_idx = idx;
+                self.login_server_idx = 0;
+            }
+        }
+        if !snap.brokers.is_empty() && self.login_broker_idx >= snap.brokers.len() {
+            self.login_broker_idx = 0;
+            self.login_server_idx = 0;
+        }
+
+        if brokers_changed {
+            self.last_broker_count = snap.brokers.len();
+            self.brokers_dirty = true;
+            self.servers_dirty = true;
+        }
+
         self.snapshot = snap;
+    }
+
+    fn sync_dropdown_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.brokers_dirty {
+            self.brokers_dirty = false;
+            let options = build_broker_options(&self.snapshot.brokers);
+            let sel_idx = self.login_broker_idx;
+            self.broker_select.update(cx, |state, cx| {
+                state.set_items(SearchableVec::new(options), window, cx);
+                state.set_selected_index(Some(IndexPath::new(sel_idx)), window, cx);
+            });
+        }
+
+        if self.servers_dirty {
+            self.servers_dirty = false;
+            let broker = self.selected_broker();
+            let options = build_server_options(&broker.servers);
+            let sel_idx = self
+                .login_server_idx
+                .min(options.len().saturating_sub(1));
+            self.login_server_idx = sel_idx;
+            self.server_select.update(cx, |state, cx| {
+                state.set_items(SearchableVec::new(options), window, cx);
+                state.set_selected_index(Some(IndexPath::new(sel_idx)), window, cx);
+            });
+        }
     }
 
     pub fn send_cmd(&self, cmd: EngineCommand) {
@@ -295,17 +455,35 @@ impl RapierDeskApp {
         }
     }
 
-    pub fn submit_login(&mut self) {
+    pub fn submit_login(&mut self, cx: &App) {
         let broker = self.selected_broker();
+        let user_id = self.user_id_input.read(cx).value().trim().to_owned();
+        let password = self.password_input.read(cx).value().to_string();
+        let app_id = self.app_id_input.read(cx).value().trim().to_owned();
+        let auth_code = self.auth_code_input.read(cx).value().trim().to_owned();
+
         self.config.last_broker_id = Some(broker.broker_id.clone());
         self.persist_config_async();
 
         self.send_cmd(EngineCommand::Login(LoginCommand {
             broker,
-            user_id: self.login_user_id.clone(),
-            password: self.login_password.clone(),
-            app_id: self.login_app_id.clone(),
-            auth_code: self.login_auth_code.clone(),
+            server_idx: self.login_server_idx,
+            user_id,
+            password,
+            app_id,
+            auth_code,
+            simulate_password_change: self.simulate_pwd_change,
+        }));
+    }
+
+    pub fn submit_sim_login(&mut self) {
+        self.send_cmd(EngineCommand::Login(LoginCommand {
+            broker: builtin_simulation_broker(),
+            server_idx: 0,
+            user_id: "88001234".to_owned(),
+            password: "sim-password".to_owned(),
+            app_id: "rapier_desk_mvp".to_owned(),
+            auth_code: "0000000000000000".to_owned(),
             simulate_password_change: self.simulate_pwd_change,
         }));
     }
@@ -409,90 +587,83 @@ impl RapierDeskApp {
     }
 
     fn handle_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-
-        if let Some(field) = self.active_input {
-            let target = match field {
-                ActiveInputField::BrokersXmlPath => &mut self.brokers_xml_path,
-                ActiveInputField::UserId => &mut self.login_user_id,
-                ActiveInputField::Password => &mut self.login_password,
-                ActiveInputField::AppId => &mut self.login_app_id,
-                ActiveInputField::AuthCode => &mut self.login_auth_code,
-                ActiveInputField::NewPassword => &mut self.new_password_input,
-            };
-            match key {
-                "backspace" => {
-                    target.pop();
-                    cx.notify();
-                    return;
-                }
-                "escape" => {
-                    self.active_input = None;
-                    cx.notify();
-                    return;
-                }
-                "enter" => {
-                    self.active_input = None;
-                    if matches!(self.snapshot.phase, SessionPhase::Disconnected) {
-                        self.submit_login();
-                    }
-                    cx.notify();
-                    return;
-                }
-                _ => {
-                    if let Some(ch) = &event.keystroke.key_char
-                        && !ch.chars().any(|c| c.is_control())
-                    {
-                        target.push_str(ch);
-                        cx.notify();
-                        return;
-                    }
-                }
-            }
+        if !self.snapshot.phase.is_ready() {
+            return;
         }
-
-        if self.snapshot.phase.is_ready() {
-            match key {
-                "f1" => {
-                    self.ticket_direction = Direction::Buy;
-                    cx.notify();
-                }
-                "f2" => {
-                    self.ticket_direction = Direction::Sell;
-                    cx.notify();
-                }
-                "escape" => {
-                    self.pending_confirm = None;
-                    cx.notify();
-                }
-                "1" => {
-                    self.active_bottom_tab = BottomTab::PositionSummary;
-                    cx.notify();
-                }
-                "2" => {
-                    self.active_bottom_tab = BottomTab::PositionDetail;
-                    cx.notify();
-                }
-                "3" => {
-                    self.active_bottom_tab = BottomTab::WorkingOrders;
-                    cx.notify();
-                }
-                "4" => {
-                    self.active_bottom_tab = BottomTab::AllOrders;
-                    cx.notify();
-                }
-                "5" => {
-                    self.active_bottom_tab = BottomTab::Trades;
-                    cx.notify();
-                }
-                _ => {}
+        match event.keystroke.key.as_str() {
+            "f1" => {
+                self.ticket_direction = Direction::Buy;
+                cx.notify();
             }
+            "f2" => {
+                self.ticket_direction = Direction::Sell;
+                cx.notify();
+            }
+            "escape" => {
+                self.pending_confirm = None;
+                cx.notify();
+            }
+            "1" => {
+                self.active_bottom_tab = BottomTab::PositionSummary;
+                cx.notify();
+            }
+            "2" => {
+                self.active_bottom_tab = BottomTab::PositionDetail;
+                cx.notify();
+            }
+            "3" => {
+                self.active_bottom_tab = BottomTab::WorkingOrders;
+                cx.notify();
+            }
+            "4" => {
+                self.active_bottom_tab = BottomTab::AllOrders;
+                cx.notify();
+            }
+            "5" => {
+                self.active_bottom_tab = BottomTab::Trades;
+                cx.notify();
+            }
+            _ => {}
         }
     }
 }
 
+fn build_broker_options(brokers: &[BrokerConfig]) -> Vec<BrokerOption> {
+    brokers
+        .iter()
+        .enumerate()
+        .map(|(i, b)| BrokerOption::from_config(i, b))
+        .collect()
+}
+
+fn build_server_options(servers: &[rapier_core::BrokerServer]) -> Vec<ServerOption> {
+    if servers.is_empty() {
+        return vec![ServerOption {
+            index: 0,
+            label: SharedString::from("默认前置"),
+        }];
+    }
+    servers
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let label = if s.name.is_empty() {
+                format!("前置 {}", i + 1)
+            } else {
+                s.name.clone()
+            };
+            ServerOption {
+                index: i,
+                label: SharedString::from(label),
+            }
+        })
+        .collect()
+}
+
 impl Render for RapierDeskApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_dropdown_models(window, cx);
+
         let content = match &self.snapshot.phase {
             SessionPhase::Disconnected
             | SessionPhase::Connecting
@@ -515,33 +686,36 @@ impl Render for RapierDeskApp {
     }
 }
 
-/// Launch the native cross-platform GPUI desktop application.
+/// Launch the native cross-platform GPUI Kit desktop application.
 pub fn run(
     cmd_tx: Sender<EngineCommand>,
     snap_rx: Receiver<UiSnapshot>,
     config: AppConfig,
     auto_login_sim: bool,
 ) {
-    gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
-        let cmd_tx_win = cmd_tx.clone();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let view = cx.new(|cx| {
-                    RapierDeskApp::new(cmd_tx_win, snap_rx, config, auto_login_sim, cx)
-                });
-                let focus_handle = view.read(cx).focus_handle.clone();
-                window.focus(&focus_handle, cx);
-                view
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_kit::init(cx);
+            KitTheme::change(ThemeMode::Dark, None, cx);
+
+            let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
+            let cmd_tx_win = cmd_tx.clone();
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    cx.new(|cx| {
+                        RapierDeskApp::new(cmd_tx_win, snap_rx, config, auto_login_sim, window, cx)
+                    })
+                },
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }
 
 /// Render a full-window GPU screenshot via GPUI's headless renderer (macOS Metal / Linux wgpu).
@@ -558,17 +732,25 @@ pub fn capture_screenshot(
 
     use gpui::HeadlessAppContext;
 
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
         text_system,
-        Arc::new(()),
-        gpui_platform::current_headless_renderer,
+        Arc::new(gpui_kit::assets::Assets),
+        gpui_kit::platform::current_headless_renderer,
     );
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        KitTheme::change(ThemeMode::Dark, None, cx);
+    });
 
     let cmd_tx_win = cmd_tx.clone();
     let window = cx
-        .open_window(size(px(1420.0), px(880.0)), move |_, cx| {
-            cx.new(|cx| RapierDeskApp::new(cmd_tx_win, snap_rx, config, auto_login_sim, cx))
+        .open_window(size(px(1420.0), px(880.0)), move |window, cx| {
+            let view = cx.new(|cx| {
+                RapierDeskApp::new(cmd_tx_win, snap_rx, config, auto_login_sim, window, cx)
+            });
+            cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
         })
         .expect("failed to open headless GPUI window");
 

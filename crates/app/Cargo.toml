@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 crossbeam-channel.workspace = true
 gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
+gpui-kit = "1.0"
 rapier-core.workspace = true
 rapier-ctp-bridge.workspace = true
 tracing.workspace = true
@@ -18,4 +18,4 @@ tracing-subscriber.workspace = true
 
 [features]
 default = []
-screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+screenshot = ["gpui/test-support", "gpui-kit/test-support"]
