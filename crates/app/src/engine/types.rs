@@ -2,8 +2,8 @@
 
 use rapier_core::{
     AccountSnapshot, AppConfig, AutoOffsetPriority, BrokerConfig, Direction, Exchange, Instrument,
-    OffsetFlag, OffsetIntent, Order, OrderStatus, PositionDetail, PositionSummary, PricingMode,
-    Tick, Trade, is_valid_market_price,
+    IntradaySeries, OffsetFlag, OffsetIntent, Order, OrderStatus, PositionDetail, PositionSummary,
+    PricingMode, Tick, Trade, is_valid_market_price,
 };
 
 use crate::engine::brokers::builtin_simulation_broker;
@@ -246,6 +246,9 @@ pub enum EngineCommand {
         auto_priority: AutoOffsetPriority,
     },
     RefreshAccount,
+    SelectChartContract {
+        instrument_id: String,
+    },
     LoadBrokersXml {
         path: String,
     },
@@ -268,6 +271,7 @@ pub struct UiSnapshot {
     pub trades: Vec<Trade>,
     pub position_summaries: Vec<PositionSummary>,
     pub position_details: Vec<PositionDetail>,
+    pub active_chart: Option<IntradaySeries>,
     /// Monotonic highest client order token processed by the engine (fixes race in UI double-click guard).
     pub last_processed_client_token: u64,
     pub pending_instruments: Vec<String>,
@@ -289,6 +293,7 @@ impl Default for UiSnapshot {
             trades: Vec::new(),
             position_summaries: Vec::new(),
             position_details: Vec::new(),
+            active_chart: None,
             last_processed_client_token: 0,
             pending_instruments: Vec::new(),
             last_notice: None,

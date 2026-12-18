@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use rapier_core::{
-    AccountSnapshot, BrokerConfig, DepthLevel, Direction, Exchange, Instrument, OffsetFlag, Order,
-    OrderRefGenerator, OrderStatus, PendingOrderGuard, PositionDetail, PositionSummary, PriceTicks,
-    Tick, Trade, format_shanghai_clock, is_valid_market_price, shanghai_now,
+    AccountSnapshot, BrokerConfig, DepthLevel, Direction, Exchange, Instrument, IntradaySeries,
+    OffsetFlag, Order, OrderRefGenerator, OrderStatus, PendingOrderGuard, PositionDetail,
+    PositionSummary, PriceTicks, Tick, Trade, format_shanghai_clock, is_valid_market_price,
+    shanghai_now,
 };
 use rapier_ctp_bridge::events::{
     DepthMarketData, InstrumentInfo as CtpInstrumentInfo, InvestorPositionDetailInfo,
@@ -86,6 +87,8 @@ pub struct EngineState {
     pub instruments: BTreeMap<String, Instrument>,
     pub quote_index: HashMap<String, usize>,
     pub quotes: Vec<QuoteRow>,
+    pub intraday_series: HashMap<String, IntradaySeries>,
+    pub active_chart_instrument: Option<String>,
     pub orders_by_ref: BTreeMap<String, Order>,
     pub trades_by_id: BTreeMap<String, Trade>,
     pub position_summaries: BTreeMap<(String, u8), PositionSummary>,
@@ -116,6 +119,8 @@ impl EngineState {
             instruments: BTreeMap::new(),
             quote_index: HashMap::new(),
             quotes: Vec::new(),
+            intraday_series: HashMap::new(),
+            active_chart_instrument: None,
             orders_by_ref: BTreeMap::new(),
             trades_by_id: BTreeMap::new(),
             position_summaries: BTreeMap::new(),
@@ -136,6 +141,8 @@ impl EngineState {
         self.instruments.clear();
         self.quote_index.clear();
         self.quotes.clear();
+        self.intraday_series.clear();
+        self.active_chart_instrument = None;
         self.orders_by_ref.clear();
         self.trades_by_id.clear();
         self.position_summaries.clear();
@@ -259,6 +266,31 @@ impl EngineState {
                     1,
                 )
             };
+
+        let series_id = tick.instrument_id.clone();
+        let needs_reseed = self
+            .intraday_series
+            .get(&series_id)
+            .is_some_and(|s| {
+                is_valid_market_price(tick.last_price)
+                    && s.bars_1m
+                        .last()
+                        .is_some_and(|b| (b.close - tick.last_price).abs() > price_tick * 30.0)
+                    && s.last_tick_is_unhydrated()
+            });
+        if needs_reseed || !self.intraday_series.contains_key(&series_id) {
+            let seeded = IntradaySeries::seed_intraday_sample(
+                &series_id,
+                tick.last_price,
+                tick.pre_settlement_price,
+                price_tick,
+                volume_multiple,
+            );
+            self.intraday_series.insert(series_id.clone(), seeded);
+        }
+        if let Some(series_entry) = self.intraday_series.get_mut(&series_id) {
+            series_entry.ingest_tick(&tick);
+        }
 
         if let Some(&idx) = self.quote_index.get(&md.instrument_id) {
             let prev_last = self.quotes[idx].tick.last_price;
@@ -562,6 +594,38 @@ impl EngineState {
     }
 
     /// Build a coalesced `UiSnapshot` for the GPUI thread.
+    pub fn ensure_chart_series(&mut self, instrument_id: &str) {
+        self.active_chart_instrument = Some(instrument_id.to_owned());
+        if !self.intraday_series.contains_key(instrument_id) {
+            let (price_tick, mult) = self
+                .instruments
+                .get(instrument_id)
+                .map(|i| (i.price_tick, i.volume_multiple))
+                .unwrap_or((1.0, 10));
+            let (anchor, pre_settle) = self
+                .quote_index
+                .get(instrument_id)
+                .and_then(|&idx| self.quotes.get(idx))
+                .map(|q| (q.tick.last_price, q.tick.pre_settlement_price))
+                .or_else(|| {
+                    self.position_summaries
+                        .values()
+                        .find(|p| p.instrument_id == instrument_id && p.avg_open_price > 0.0)
+                        .map(|p| (p.avg_open_price, p.avg_open_price))
+                })
+                .unwrap_or((3500.0, 3500.0));
+            let sample = IntradaySeries::seed_intraday_sample(
+                instrument_id,
+                anchor,
+                pre_settle,
+                price_tick,
+                mult,
+            );
+            self.intraday_series.insert(instrument_id.to_owned(), sample);
+        }
+        self.dirty = true;
+    }
+
     pub fn build_snapshot(&mut self) -> UiSnapshot {
         self.seq += 1;
 
@@ -615,6 +679,17 @@ impl EngineState {
             .cloned()
             .collect();
 
+        let active_chart = self
+            .active_chart_instrument
+            .as_deref()
+            .and_then(|id| self.intraday_series.get(id))
+            .or_else(|| {
+                self.quotes
+                    .first()
+                    .and_then(|q| self.intraday_series.get(&q.instrument_id))
+            })
+            .cloned();
+
         self.dirty = false;
 
         UiSnapshot {
@@ -629,6 +704,7 @@ impl EngineState {
             trades,
             position_summaries: summaries_with_live_pnl,
             position_details: self.position_details.clone(),
+            active_chart,
             last_processed_client_token: self.last_processed_client_token,
             pending_instruments,
             last_notice: self.last_notice.clone(),

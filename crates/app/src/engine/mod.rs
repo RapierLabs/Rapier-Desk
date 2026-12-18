@@ -264,6 +264,12 @@ impl EngineRuntime {
                         .push_notice(NoticeLevel::Info, "正在向柜台查询最新资金与持仓...");
                 }
             }
+            EngineCommand::SelectChartContract { instrument_id } => {
+                self.state.ensure_chart_series(&instrument_id);
+                if self.state.phase.is_ready() {
+                    self.subscribe_new_instruments(&[instrument_id]);
+                }
+            }
             EngineCommand::LoadBrokersXml { path } => self.handle_load_brokers_xml(&path),
             EngineCommand::SaveConfig(cfg) => {
                 if let Some(store) = &self.config_store
