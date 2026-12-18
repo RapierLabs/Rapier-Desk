@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, uniform_list,
 };
 
-use crate::engine::types::{QuoteRow, TickFlash, exchange_code, format_price};
+use crate::engine::types::{QuoteRow, TickFlash, format_price};
 use crate::ui::theme::Theme;
 use crate::ui::{ExchangeFilter, RapierDeskApp};
 
@@ -198,8 +198,8 @@ fn render_quote_row(
     };
     let limits_str = format!(
         "{} / {}",
-        format_price(q.upper_limit_price, q.price_tick),
-        format_price(q.lower_limit_price, q.price_tick)
+        format_price(q.tick.upper_limit_price, q.price_tick),
+        format_price(q.tick.lower_limit_price, q.price_tick)
     );
 
     div()
@@ -249,7 +249,7 @@ fn render_quote_row(
                 } else {
                     Theme::text_muted()
                 })
-                .child(exchange_code(&q.exchange).to_owned()),
+                .child(q.exchange.as_code().to_owned()),
         )
         .child(
             div()
@@ -258,7 +258,7 @@ fn render_quote_row(
                 .justify_end()
                 .font_weight(FontWeight::BOLD)
                 .text_color(price_color)
-                .child(format_price(q.last_price, q.price_tick)),
+                .child(format_price(q.last_price(), q.price_tick)),
         )
         .child(
             div()
@@ -282,7 +282,7 @@ fn render_quote_row(
                 .flex()
                 .justify_end()
                 .text_color(Theme::up_red())
-                .child(format_price(q.bid_prices[0], q.price_tick)),
+                .child(format_price(q.bid_price(0), q.price_tick)),
         )
         .child(
             div()
@@ -290,7 +290,7 @@ fn render_quote_row(
                 .flex()
                 .justify_end()
                 .text_color(Theme::text_secondary())
-                .child(q.bid_volumes[0].to_string()),
+                .child(q.bid_vol(0).to_string()),
         )
         .child(
             div()
@@ -298,7 +298,7 @@ fn render_quote_row(
                 .flex()
                 .justify_end()
                 .text_color(Theme::down_green())
-                .child(format_price(q.ask_prices[0], q.price_tick)),
+                .child(format_price(q.ask_price(0), q.price_tick)),
         )
         .child(
             div()
@@ -306,7 +306,7 @@ fn render_quote_row(
                 .flex()
                 .justify_end()
                 .text_color(Theme::text_secondary())
-                .child(q.ask_volumes[0].to_string()),
+                .child(q.ask_vol(0).to_string()),
         )
         .child(
             div()
@@ -314,7 +314,7 @@ fn render_quote_row(
                 .flex()
                 .justify_end()
                 .text_color(Theme::text_secondary())
-                .child(q.volume.to_string()),
+                .child(q.tick.volume.to_string()),
         )
         .child(
             div()
@@ -322,7 +322,7 @@ fn render_quote_row(
                 .flex()
                 .justify_end()
                 .text_color(Theme::text_muted())
-                .child(q.open_interest.to_string()),
+                .child((q.tick.open_interest.round() as i64).to_string()),
         )
         .child(
             div()

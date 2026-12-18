@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::PathBuf;
 
 fn main() {
@@ -19,6 +20,25 @@ fn main() {
         ("linux", "x86_64") => {
             let vendor_dir = workspace_root.join("vendor/linux-x86_64");
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", vendor_dir.display());
+        }
+        ("windows", "x86_64") => {
+            let vendor_dir = workspace_root.join("vendor/windows-x86_64");
+            let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+            // OUT_DIR is `<target>/<profile>/build/<pkg>/out`; copy DLLs next to the built binary.
+            if let Some(profile_dir) = out_dir.ancestors().nth(3) {
+                for dll in ["thosttraderapi_se.dll", "thostmduserapi_se.dll"] {
+                    let src = vendor_dir.join(dll);
+                    println!("cargo:rerun-if-changed={}", src.display());
+                    if src.exists() {
+                        let dst = profile_dir.join(dll);
+                        let _ = fs::copy(&src, &dst);
+                        let deps_dst = profile_dir.join("deps").join(dll);
+                        if profile_dir.join("deps").exists() {
+                            let _ = fs::copy(&src, &deps_dst);
+                        }
+                    }
+                }
+            }
         }
         _ => {}
     }

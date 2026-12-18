@@ -13,13 +13,12 @@ use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, size,
 };
-use rapier_core::{Direction, Exchange};
+use rapier_core::{AppConfig, BrokerConfig, Direction, Exchange, Instrument};
 
-use crate::config::AppConfig;
-use crate::engine::brokers::BrokerConfig;
+use crate::engine::brokers::builtin_simulation_broker;
 use crate::engine::types::{
-    EngineCommand, LoginRequest, OffsetMode, OrderInsertRequest, PricingMode, QuoteRow,
-    SessionPhase, UiSnapshot,
+    EngineCommand, LoginCommand, OffsetMode, OrderSubmitCommand, QuoteRow, SessionPhase,
+    TicketPricingMode, UiSnapshot,
 };
 
 /// Exchange filter pills on the Quote Board.
@@ -92,8 +91,8 @@ impl PendingConfirmAction {
 /// Root GPUI view for Rapier Desk.
 ///
 /// Strictly separated from the background engine thread:
-/// - Never blocks or acquires engine locks inside `Render::render` or event handlers.
-/// - Drains coalesced `UiSnapshot`s on a 25ms async timer loop (`cx.background_executor().timer`).
+/// - Never blocks, performs sync disk I/O, or acquires engine locks inside `Render::render` or event handlers.
+/// - Drains coalesced `UiSnapshot`s on a fixed 16-33ms async timer loop (`cx.background_executor().timer`).
 pub struct RapierDeskApp {
     cmd_tx: Sender<EngineCommand>,
     focus_handle: FocusHandle,
@@ -111,6 +110,7 @@ pub struct RapierDeskApp {
     pub simulate_pwd_change: bool,
     pub new_password_input: String,
     pub active_input: Option<ActiveInputField>,
+    auto_confirm_settlement: bool,
 
     // Trading workspace state
     pub exchange_filter: ExchangeFilter,
@@ -120,9 +120,9 @@ pub struct RapierDeskApp {
     // Order ticket state
     pub ticket_direction: Direction,
     pub ticket_offset: OffsetMode,
-    pub ticket_pricing: PricingMode,
+    pub ticket_pricing: TicketPricingMode,
     pub ticket_limit_price: Option<f64>,
-    pub ticket_slippage_ticks: i32,
+    pub ticket_slippage_ticks: i64,
     pub ticket_volume: i32,
     pub next_client_token: u64,
     pub local_pending_token: Option<u64>,
@@ -138,13 +138,14 @@ impl RapierDeskApp {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
+        let refresh_ms = config.effective_ui_refresh_ms();
 
-        // Spawn fixed 25ms UI refresh poller (drains bounded crossbeam-channel non-blockingly).
+        // Spawn fixed 16-33ms UI refresh poller (drains bounded crossbeam-channel non-blockingly).
         cx.spawn(async move |this, cx| {
             let mut ticks_since_clock = 0u32;
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(25))
+                    .timer(Duration::from_millis(refresh_ms))
                     .await;
 
                 // Drain all pending snapshots and keep only the latest coalesced frame.
@@ -154,7 +155,7 @@ impl RapierDeskApp {
                 }
 
                 ticks_since_clock = ticks_since_clock.wrapping_add(1);
-                let refresh_clock = ticks_since_clock.is_multiple_of(20); // ~500ms clock tick
+                let refresh_clock = ticks_since_clock.is_multiple_of(20);
 
                 if latest.is_some() || refresh_clock {
                     let ok = this.update(cx, |app, cx| {
@@ -171,11 +172,13 @@ impl RapierDeskApp {
         })
         .detach();
 
-        let brokers_xml_path = config.last_brokers_xml_path.clone().unwrap_or_default();
-        let login_user_id = config.last_user_id.clone();
-        let ticket_volume = config.default_volume.max(1);
-        let ticket_pricing = config.default_pricing_mode;
-        let ticket_slippage_ticks = config.slippage_ticks;
+        let brokers_xml_path = config
+            .brokers_xml_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let ticket_volume = config.default_order_volume.max(1);
+        let ticket_slippage_ticks = config.default_slippage_ticks;
 
         let mut app = Self {
             cmd_tx,
@@ -184,19 +187,20 @@ impl RapierDeskApp {
             snapshot: UiSnapshot::default(),
             login_broker_idx: 0,
             brokers_xml_path,
-            login_user_id,
+            login_user_id: "88001234".to_owned(),
             login_password: "sim-password".to_owned(),
             login_app_id: "rapier_desk_mvp".to_owned(),
             login_auth_code: "0000000000000000".to_owned(),
             simulate_pwd_change: false,
             new_password_input: String::new(),
             active_input: None,
+            auto_confirm_settlement: auto_login_sim,
             exchange_filter: ExchangeFilter::All,
-            selected_instrument: "rb2505".to_owned(),
+            selected_instrument: "rb2510".to_owned(),
             active_bottom_tab: BottomTab::PositionSummary,
             ticket_direction: Direction::Buy,
             ticket_offset: OffsetMode::Auto,
-            ticket_pricing,
+            ticket_pricing: TicketPricingMode::Counterparty,
             ticket_limit_price: None,
             ticket_slippage_ticks,
             ticket_volume,
@@ -207,24 +211,38 @@ impl RapierDeskApp {
 
         if auto_login_sim {
             app.submit_login();
-            app.send_cmd(EngineCommand::ConfirmSettlement);
         }
 
         app
     }
 
     fn apply_snapshot(&mut self, snap: UiSnapshot) {
-        // Clear local Pending double-click guard once engine has processed the token.
+        // Auto-confirm settlement once engine reaches SettlementPending under --auto-login.
+        if self.auto_confirm_settlement
+            && matches!(snap.phase, SessionPhase::SettlementPending { .. })
+        {
+            self.auto_confirm_settlement = false;
+            self.send_cmd(EngineCommand::ConfirmSettlement);
+        }
+
+        // Only clear local Pending double-click guard once the engine has actually processed
+        // `token` (fixes race when an older in-flight snapshot is drained before SubmitOrder).
         if let Some(token) = self.local_pending_token
-            && !snap.pending_client_tokens.contains(&token)
+            && snap.last_processed_client_token >= token
+            && !snap.pending_instruments.contains(&self.selected_instrument)
         {
             self.local_pending_token = None;
         }
-        if self.selected_instrument.is_empty()
-            && let Some(first) = snap.quotes.first()
+
+        if !snap.quotes.is_empty()
+            && !snap
+                .quotes
+                .iter()
+                .any(|q| q.instrument_id == self.selected_instrument)
         {
-            self.selected_instrument = first.instrument_id.clone();
+            self.selected_instrument = snap.quotes[0].instrument_id.clone();
         }
+
         self.snapshot = snap;
     }
 
@@ -232,12 +250,17 @@ impl RapierDeskApp {
         let _ = self.cmd_tx.try_send(cmd);
     }
 
+    /// Offload config persistence to the background engine thread (zero sync disk I/O on UI thread).
+    pub fn persist_config_async(&self) {
+        self.send_cmd(EngineCommand::SaveConfig(self.config.clone()));
+    }
+
     pub fn selected_broker(&self) -> BrokerConfig {
         self.snapshot
             .brokers
             .get(self.login_broker_idx)
             .cloned()
-            .unwrap_or_else(BrokerConfig::builtin_simulation)
+            .unwrap_or_else(builtin_simulation_broker)
     }
 
     pub fn selected_quote(&self) -> Option<&QuoteRow> {
@@ -246,6 +269,13 @@ impl RapierDeskApp {
             .iter()
             .find(|q| q.instrument_id == self.selected_instrument)
             .or_else(|| self.snapshot.quotes.first())
+    }
+
+    pub fn selected_instrument_info(&self) -> Option<&Instrument> {
+        self.snapshot
+            .instruments
+            .iter()
+            .find(|i| i.instrument_id == self.selected_instrument)
     }
 
     pub fn filtered_quote_indices(&self) -> Vec<usize> {
@@ -261,17 +291,16 @@ impl RapierDeskApp {
     pub fn select_instrument(&mut self, inst_id: &str) {
         self.selected_instrument = inst_id.to_owned();
         if let Some(q) = self.selected_quote() {
-            self.ticket_limit_price = Some(q.last_price);
+            self.ticket_limit_price = Some(q.last_price());
         }
     }
 
     pub fn submit_login(&mut self) {
         let broker = self.selected_broker();
-        self.config.last_broker_id = broker.broker_id.clone();
-        self.config.last_user_id = self.login_user_id.clone();
-        self.config.save();
+        self.config.last_broker_id = Some(broker.broker_id.clone());
+        self.persist_config_async();
 
-        self.send_cmd(EngineCommand::Login(LoginRequest {
+        self.send_cmd(EngineCommand::Login(LoginCommand {
             broker,
             user_id: self.login_user_id.clone(),
             password: self.login_password.clone(),
@@ -289,12 +318,12 @@ impl RapierDeskApp {
         self.next_client_token += 1;
         self.local_pending_token = Some(token);
 
-        self.send_cmd(EngineCommand::SubmitOrder(OrderInsertRequest {
+        self.send_cmd(EngineCommand::SubmitOrder(OrderSubmitCommand {
             client_token: token,
             instrument_id: self.selected_instrument.clone(),
             direction: self.ticket_direction,
             offset_mode: self.ticket_offset,
-            auto_priority: self.config.auto_close_priority,
+            auto_priority: self.config.auto_offset_priority,
             pricing_mode: self.ticket_pricing,
             limit_price: self.ticket_limit_price,
             slippage_ticks: self.ticket_slippage_ticks,
@@ -312,19 +341,15 @@ impl RapierDeskApp {
         if avail_volume <= 0 {
             return;
         }
-        let close_dir = match pos_direction {
-            Direction::Buy => Direction::Sell,
-            Direction::Sell => Direction::Buy,
-        };
         let token = self.next_client_token;
         self.next_client_token += 1;
-        self.send_cmd(EngineCommand::SubmitOrder(OrderInsertRequest {
+        self.send_cmd(EngineCommand::SubmitOrder(OrderSubmitCommand {
             client_token: token,
             instrument_id: instrument_id.to_owned(),
-            direction: close_dir,
+            direction: pos_direction.opposite(),
             offset_mode: OffsetMode::Auto,
-            auto_priority: self.config.auto_close_priority,
-            pricing_mode: PricingMode::Counterparty,
+            auto_priority: self.config.auto_offset_priority,
+            pricing_mode: TicketPricingMode::Counterparty,
             limit_price: None,
             slippage_ticks: 1,
             volume: avail_volume,
@@ -372,12 +397,12 @@ impl RapierDeskApp {
                 self.send_cmd(EngineCommand::ReversePosition {
                     instrument_id,
                     direction,
-                    auto_priority: self.config.auto_close_priority,
+                    auto_priority: self.config.auto_offset_priority,
                 });
             }
             PendingConfirmAction::CloseAll => {
                 self.send_cmd(EngineCommand::CloseAllPositions {
-                    auto_priority: self.config.auto_close_priority,
+                    auto_priority: self.config.auto_offset_priority,
                 });
             }
         }
@@ -386,7 +411,6 @@ impl RapierDeskApp {
     fn handle_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
 
-        // Text input editing when an input field on Login/Password modal is focused.
         if let Some(field) = self.active_input {
             let target = match field {
                 ActiveInputField::BrokersXmlPath => &mut self.brokers_xml_path,
@@ -427,7 +451,6 @@ impl RapierDeskApp {
             }
         }
 
-        // Global trading workspace shortcuts (consistent across macOS/Linux/Windows).
         if self.snapshot.phase.is_ready() {
             match key {
                 "f1" => {
@@ -549,10 +572,12 @@ pub fn capture_screenshot(
         })
         .expect("failed to open headless GPUI window");
 
-    // Allow the background engine thread to complete login, settlement, and initial ticks.
-    std::thread::sleep(Duration::from_millis(350));
-    cx.advance_clock(Duration::from_millis(60));
-    cx.run_until_parked();
+    // Pump several frames so async login -> settlement confirm -> instrument sync -> ticks complete.
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(80));
+        cx.advance_clock(Duration::from_millis(30));
+        cx.run_until_parked();
+    }
     cx.update(|cx| cx.refresh_windows());
     cx.run_until_parked();
 

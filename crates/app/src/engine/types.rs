@@ -1,25 +1,23 @@
 #![allow(dead_code)]
 
-use serde::{Deserialize, Serialize};
+use rapier_core::{
+    AccountSnapshot, AppConfig, AutoOffsetPriority, BrokerConfig, Direction, Exchange, Instrument,
+    OffsetFlag, OffsetIntent, Order, OrderStatus, PositionDetail, PositionSummary, PricingMode,
+    Tick, Trade, is_valid_market_price,
+};
 
-use rapier_core::{Direction, Exchange, OffsetFlag, PriceTicks};
+use crate::engine::brokers::builtin_simulation_broker;
 
-use crate::engine::brokers::BrokerConfig;
-
-/// Pricing mode for order entry on the Order Ticket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PricingMode {
-    /// Opposite best quote (Ask1 for Buy, Bid1 for Sell).
+/// UI pricing mode selector (maps directly to `rapier_core::PricingMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TicketPricingMode {
     Counterparty,
-    /// Same-side best quote (Bid1 for Buy, Ask1 for Sell).
     Queue,
-    /// Exchange-safe market price (simulated via upper/lower limit where required).
     Market,
-    /// Explicit limit price (optionally adjusted by ±N ticks).
     Limit,
 }
 
-impl PricingMode {
+impl TicketPricingMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::Counterparty => "Counterparty",
@@ -37,12 +35,24 @@ impl PricingMode {
             Self::Limit => "限价",
         }
     }
+
+    pub fn to_core_mode(self, limit_price: Option<f64>, fallback: f64, price_tick: f64) -> PricingMode {
+        match self {
+            Self::Counterparty => PricingMode::Counterparty,
+            Self::Queue => PricingMode::Queue,
+            Self::Market => PricingMode::Market,
+            Self::Limit => {
+                let p = limit_price.unwrap_or(fallback);
+                let ticks = rapier_core::PriceTicks::from_price(p, price_tick.max(1e-6));
+                PricingMode::Limit(ticks)
+            }
+        }
+    }
 }
 
-/// User-selected offset mode on the Order Ticket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// UI offset mode selector (maps directly to `rapier_core::OffsetIntent`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OffsetMode {
-    /// Automatically chooses Open / Close / CloseToday / CloseYesterday (SHFE/INE aware).
     Auto,
     Open,
     Close,
@@ -60,21 +70,22 @@ impl OffsetMode {
             Self::CloseYesterday => "CloseYd",
         }
     }
-}
 
-/// Priority when `OffsetMode::Auto` closes a SHFE/INE position that has both Today and Yesterday lots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AutoClosePriority {
-    CloseYesterdayFirst,
-    CloseTodayFirst,
-}
-
-impl AutoClosePriority {
-    pub fn label(self) -> &'static str {
+    pub fn to_intent(self, priority: AutoOffsetPriority) -> OffsetIntent {
         match self {
-            Self::CloseYesterdayFirst => "Yd First (先平昨)",
-            Self::CloseTodayFirst => "Td First (先平今)",
+            Self::Auto => OffsetIntent::Auto(priority),
+            Self::Open => OffsetIntent::Explicit(OffsetFlag::Open),
+            Self::Close => OffsetIntent::Explicit(OffsetFlag::Close),
+            Self::CloseToday => OffsetIntent::Explicit(OffsetFlag::CloseToday),
+            Self::CloseYesterday => OffsetIntent::Explicit(OffsetFlag::CloseYesterday),
         }
+    }
+}
+
+pub fn auto_priority_label(priority: AutoOffsetPriority) -> &'static str {
+    match priority {
+        AutoOffsetPriority::CloseYesterdayFirst => "Yd First (先平昨)",
+        AutoOffsetPriority::CloseTodayFirst => "Td First (先平今)",
     }
 }
 
@@ -108,23 +119,6 @@ impl SessionPhase {
     }
 }
 
-/// Full instrument metadata stored in the local contract dictionary.
-#[derive(Debug, Clone)]
-pub struct InstrumentInfo {
-    pub instrument_id: String,
-    pub exchange: Exchange,
-    pub product_id: String,
-    pub name: String,
-    pub volume_multiple: i32,
-    pub price_tick: f64,
-    pub long_margin_ratio: f64,
-    pub short_margin_ratio: f64,
-    pub commission_per_lot: f64,
-    pub pre_settlement_price: f64,
-    pub upper_limit_price: f64,
-    pub lower_limit_price: f64,
-}
-
 /// Flash direction for subtle price movement highlighting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TickFlash {
@@ -142,189 +136,67 @@ pub struct QuoteRow {
     pub exchange: Exchange,
     pub price_tick: f64,
     pub volume_multiple: i32,
-    pub last_price: f64,
-    pub pre_settlement_price: f64,
+    pub tick: Tick,
     pub change: f64,
     pub change_pct: f64,
-    pub bid_prices: [f64; 5],
-    pub bid_volumes: [i32; 5],
-    pub ask_prices: [f64; 5],
-    pub ask_volumes: [i32; 5],
-    pub volume: i64,
-    pub open_interest: i64,
-    pub upper_limit_price: f64,
-    pub lower_limit_price: f64,
-    pub update_time: String,
     pub flash: TickFlash,
 }
 
 impl QuoteRow {
-    pub fn bid1(&self) -> f64 {
-        self.bid_prices[0]
+    pub fn last_price(&self) -> f64 {
+        self.tick.last_price
     }
 
-    pub fn ask1(&self) -> f64 {
-        self.ask_prices[0]
-    }
-}
-
-/// Lifecycle status of an order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OrderStatus {
-    Pending,
-    Working,
-    PartiallyFilled,
-    Filled,
-    Cancelled,
-    Rejected,
-}
-
-impl OrderStatus {
-    pub fn is_active(self) -> bool {
-        matches!(self, Self::Pending | Self::Working | Self::PartiallyFilled)
+    pub fn bid_price(&self, lvl: usize) -> f64 {
+        self.tick.bids[lvl].price
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Pending => "Pending",
-            Self::Working => "Working",
-            Self::PartiallyFilled => "Partial",
-            Self::Filled => "Filled",
-            Self::Cancelled => "Cancelled",
-            Self::Rejected => "Rejected",
-        }
+    pub fn bid_vol(&self, lvl: usize) -> i32 {
+        self.tick.bids[lvl].volume
+    }
+
+    pub fn ask_price(&self, lvl: usize) -> f64 {
+        self.tick.asks[lvl].price
+    }
+
+    pub fn ask_vol(&self, lvl: usize) -> i32 {
+        self.tick.asks[lvl].volume
     }
 }
 
-/// Order record in the local OrderBook.
-#[derive(Debug, Clone)]
-pub struct OrderRecord {
-    pub order_ref: String,
-    pub order_sys_id: Option<String>,
-    pub instrument_id: String,
-    pub exchange: Exchange,
-    pub direction: Direction,
-    pub offset: OffsetFlag,
-    pub limit_price_ticks: PriceTicks,
-    pub limit_price: f64,
-    pub volume_total_original: i32,
-    pub volume_traded: i32,
-    pub status: OrderStatus,
-    pub status_msg: String,
-    pub insert_time: String,
-}
-
-impl OrderRecord {
-    pub fn volume_remaining(&self) -> i32 {
-        (self.volume_total_original - self.volume_traded).max(0)
-    }
-}
-
-/// Executed trade fill record.
-#[derive(Debug, Clone)]
-pub struct TradeRecord {
-    pub trade_id: String,
-    pub order_ref: String,
-    pub instrument_id: String,
-    pub exchange: Exchange,
-    pub direction: Direction,
-    pub offset: OffsetFlag,
-    pub price: f64,
-    pub volume: i32,
-    pub trade_time: String,
-    pub commission: f64,
-}
-
-/// Aggregated position summary per `(instrument_id, direction)`.
-#[derive(Debug, Clone)]
-pub struct PositionSummaryRow {
-    pub instrument_id: String,
-    pub exchange: Exchange,
-    pub direction: Direction,
-    pub total_volume: i32,
-    pub today_volume: i32,
-    pub yesterday_volume: i32,
-    pub frozen_volume: i32,
-    pub avg_open_price: f64,
-    pub last_price: f64,
-    pub position_profit: f64,
-    pub margin: f64,
-}
-
-impl PositionSummaryRow {
-    pub fn available_volume(&self) -> i32 {
-        (self.total_volume - self.frozen_volume).max(0)
-    }
-}
-
-/// Individual position lot detail distinguishing Today vs Yesterday.
-#[derive(Debug, Clone)]
-pub struct PositionDetailRow {
-    pub detail_id: u64,
-    pub instrument_id: String,
-    pub exchange: Exchange,
-    pub direction: Direction,
-    pub open_date: String,
-    pub is_today: bool,
-    pub volume: i32,
-    pub open_price: f64,
-    pub last_price: f64,
-    pub position_profit: f64,
-}
-
-/// Multi-caliber account metrics displayed in the Top Account Strip.
+/// Account & connection metadata for the Top Account Strip.
 #[derive(Debug, Clone, Default)]
-pub struct AccountState {
-    pub account_id: String,
+pub struct AccountUiState {
+    pub snapshot: AccountSnapshot,
     pub broker_id: String,
     pub broker_name: String,
-    pub trading_day: String,
     pub is_simulation: bool,
     pub md_connected: bool,
     pub td_connected: bool,
-    pub dynamic_equity: f64,
-    pub available: f64,
-    pub curr_margin: f64,
-    pub frozen_margin: f64,
-    pub frozen_commission: f64,
-    pub close_profit: f64,
-    pub position_profit: f64,
-    pub commission_paid: f64,
-}
-
-impl AccountState {
-    pub fn risk_ratio_pct(&self) -> f64 {
-        if self.dynamic_equity <= 1e-6 {
-            0.0
-        } else {
-            (self.curr_margin / self.dynamic_equity) * 100.0
-        }
-    }
 }
 
 /// User login request sent from UI to Engine.
 #[derive(Debug, Clone)]
-pub struct LoginRequest {
+pub struct LoginCommand {
     pub broker: BrokerConfig,
     pub user_id: String,
     pub password: String,
     pub app_id: String,
     pub auth_code: String,
-    /// Optional flag for testing the broker-enforced password change prompt in Simulation Mode.
     pub simulate_password_change: bool,
 }
 
 /// Order submission request sent from UI to Engine.
 #[derive(Debug, Clone)]
-pub struct OrderInsertRequest {
+pub struct OrderSubmitCommand {
     pub client_token: u64,
     pub instrument_id: String,
     pub direction: Direction,
     pub offset_mode: OffsetMode,
-    pub auto_priority: AutoClosePriority,
-    pub pricing_mode: PricingMode,
+    pub auto_priority: AutoOffsetPriority,
+    pub pricing_mode: TicketPricingMode,
     pub limit_price: Option<f64>,
-    pub slippage_ticks: i32,
+    pub slippage_ticks: i64,
     pub volume: i32,
     pub max_order_volume: i32,
 }
@@ -349,14 +221,14 @@ pub struct EngineNotice {
 /// Commands sent from GPUI thread to the background Engine thread.
 #[derive(Debug, Clone)]
 pub enum EngineCommand {
-    Login(LoginRequest),
+    Login(LoginCommand),
     SubmitPasswordChange {
         old_password: String,
         new_password: String,
     },
     ConfirmSettlement,
     Disconnect,
-    SubmitOrder(OrderInsertRequest),
+    SubmitOrder(OrderSubmitCommand),
     CancelOrder {
         order_ref: String,
     },
@@ -367,31 +239,36 @@ pub enum EngineCommand {
     ReversePosition {
         instrument_id: String,
         direction: Direction,
-        auto_priority: AutoClosePriority,
+        auto_priority: AutoOffsetPriority,
     },
     CloseAllPositions {
-        auto_priority: AutoClosePriority,
+        auto_priority: AutoOffsetPriority,
     },
     LoadBrokersXml {
         path: String,
     },
+    /// Offload config persistence to background thread (never do sync disk I/O on GPUI thread).
+    SaveConfig(AppConfig),
     Shutdown,
 }
 
-/// Coalesced state snapshot pushed from Engine thread to GPUI on a fixed 25ms cadence.
+/// Coalesced state snapshot pushed from Engine thread to GPUI on a fixed 16-33ms cadence.
 #[derive(Debug, Clone)]
 pub struct UiSnapshot {
     pub seq: u64,
     pub phase: SessionPhase,
-    pub account: AccountState,
+    pub account: AccountUiState,
     pub brokers: Vec<BrokerConfig>,
+    pub instruments: Vec<Instrument>,
     pub quotes: Vec<QuoteRow>,
-    pub active_orders: Vec<OrderRecord>,
-    pub all_orders: Vec<OrderRecord>,
-    pub trades: Vec<TradeRecord>,
-    pub position_summaries: Vec<PositionSummaryRow>,
-    pub position_details: Vec<PositionDetailRow>,
-    pub pending_client_tokens: Vec<u64>,
+    pub active_orders: Vec<Order>,
+    pub all_orders: Vec<Order>,
+    pub trades: Vec<Trade>,
+    pub position_summaries: Vec<PositionSummary>,
+    pub position_details: Vec<PositionDetail>,
+    /// Monotonic highest client order token processed by the engine (fixes race in UI double-click guard).
+    pub last_processed_client_token: u64,
+    pub pending_instruments: Vec<String>,
     pub last_notice: Option<EngineNotice>,
     pub tick_count: u64,
 }
@@ -401,37 +278,25 @@ impl Default for UiSnapshot {
         Self {
             seq: 0,
             phase: SessionPhase::Disconnected,
-            account: AccountState::default(),
-            brokers: vec![BrokerConfig::builtin_simulation()],
+            account: AccountUiState::default(),
+            brokers: vec![builtin_simulation_broker()],
+            instruments: Vec::new(),
             quotes: Vec::new(),
             active_orders: Vec::new(),
             all_orders: Vec::new(),
             trades: Vec::new(),
             position_summaries: Vec::new(),
             position_details: Vec::new(),
-            pending_client_tokens: Vec::new(),
+            last_processed_client_token: 0,
+            pending_instruments: Vec::new(),
             last_notice: None,
             tick_count: 0,
         }
     }
 }
 
-/// Format an exchange enum cleanly for compact table badges.
-pub fn exchange_code(ex: &Exchange) -> &str {
-    match ex {
-        Exchange::SHFE => "SHFE",
-        Exchange::INE => "INE",
-        Exchange::DCE => "DCE",
-        Exchange::CZCE => "CZCE",
-        Exchange::CFFEX => "CFFEX",
-        Exchange::GFEX => "GFEX",
-        Exchange::Other(s) => s.as_str(),
-    }
-}
-
-/// Format a price with precision derived from `price_tick`.
 pub fn format_price(price: f64, price_tick: f64) -> String {
-    if !price.is_finite() || price == 0.0 {
+    if !is_valid_market_price(price) {
         return "--".to_owned();
     }
     let decimals = tick_decimals(price_tick);
@@ -447,5 +312,18 @@ pub fn tick_decimals(price_tick: f64) -> usize {
         2
     } else {
         3
+    }
+}
+
+pub fn order_status_label(status: OrderStatus) -> &'static str {
+    match status {
+        OrderStatus::PendingSubmit => "Pending",
+        OrderStatus::Accepted => "Working",
+        OrderStatus::PartTradedQueueing => "Partial",
+        OrderStatus::PartTradedNotQueueing => "PartCancel",
+        OrderStatus::AllTraded => "Filled",
+        OrderStatus::Canceled => "Cancelled",
+        OrderStatus::Rejected => "Rejected",
+        OrderStatus::Unknown => "Unknown",
     }
 }

@@ -1,6 +1,6 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use crate::engine::types::{PricingMode, exchange_code, format_price};
+use crate::engine::types::{TicketPricingMode, format_price};
 use crate::ui::RapierDeskApp;
 use crate::ui::theme::Theme;
 
@@ -34,7 +34,7 @@ pub fn render_depth_panel(
                 .text_color(Theme::accent_cyan())
                 .child(
                     quote
-                        .map(|q| format!("{} · {}", q.instrument_id, exchange_code(&q.exchange)))
+                        .map(|q| format!("{} · {}", q.instrument_id, q.exchange.as_code()))
                         .unwrap_or_else(|| "--".to_owned()),
                 ),
         );
@@ -60,18 +60,19 @@ pub fn render_depth_panel(
     };
 
     let max_vol = q
-        .ask_volumes
+        .tick
+        .asks
         .iter()
-        .chain(q.bid_volumes.iter())
-        .copied()
+        .chain(q.tick.bids.iter())
+        .map(|l| l.volume)
         .max()
         .unwrap_or(1)
         .max(1) as f32;
 
     let mut asks = div().flex().flex_col();
     for lvl in (0..5).rev() {
-        let price = q.ask_prices[lvl];
-        let vol = q.ask_volumes[lvl];
+        let price = q.ask_price(lvl);
+        let vol = q.ask_vol(lvl);
         let bar_w = ((vol as f32 / max_vol) * 90.0).clamp(4.0, 90.0);
         let tick = q.price_tick;
         asks = asks.child(
@@ -85,7 +86,7 @@ pub fn render_depth_panel(
                 .cursor_pointer()
                 .hover(|s| s.bg(Theme::bg_row_hover()))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.ticket_pricing = PricingMode::Limit;
+                    this.ticket_pricing = TicketPricingMode::Limit;
                     this.ticket_limit_price = Some(price);
                     cx.notify();
                 }))
@@ -131,7 +132,7 @@ pub fn render_depth_panel(
         );
     }
 
-    let spread = (q.ask_prices[0] - q.bid_prices[0]).max(0.0);
+    let spread = (q.ask_price(0) - q.bid_price(0)).max(0.0);
     let mid_strip = div()
         .flex()
         .items_center()
@@ -151,7 +152,7 @@ pub fn render_depth_panel(
                         .text_sm()
                         .font_weight(FontWeight::BOLD)
                         .text_color(Theme::price_color(q.change))
-                        .child(format_price(q.last_price, q.price_tick)),
+                        .child(format_price(q.last_price(), q.price_tick)),
                 )
                 .child(
                     div()
@@ -169,8 +170,8 @@ pub fn render_depth_panel(
 
     let mut bids = div().flex().flex_col();
     for lvl in 0..5 {
-        let price = q.bid_prices[lvl];
-        let vol = q.bid_volumes[lvl];
+        let price = q.bid_price(lvl);
+        let vol = q.bid_vol(lvl);
         let bar_w = ((vol as f32 / max_vol) * 90.0).clamp(4.0, 90.0);
         let tick = q.price_tick;
         bids = bids.child(
@@ -184,7 +185,7 @@ pub fn render_depth_panel(
                 .cursor_pointer()
                 .hover(|s| s.bg(Theme::bg_row_hover()))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.ticket_pricing = PricingMode::Limit;
+                    this.ticket_pricing = TicketPricingMode::Limit;
                     this.ticket_limit_price = Some(price);
                     cx.notify();
                 }))

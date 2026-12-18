@@ -1,11 +1,10 @@
 use std::path::PathBuf;
 
+use rapier_core::default_app_data_dir;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
-
-use crate::config::app_data_dir;
 
 /// Holds the non-blocking log writer guard for the lifetime of the process.
 pub struct LogGuard {
@@ -16,9 +15,11 @@ pub struct LogGuard {
 /// Initialize asynchronous structured logging via `tracing` + `tracing-appender`.
 /// Writes daily-rotated logs to `<app_data_dir>/logs/rapier-desk.log` as well as stderr.
 pub fn init_logging() -> LogGuard {
-    let log_dir = app_data_dir().join("logs");
+    let base_dir = default_app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("rapier-desk"));
+    let log_dir = base_dir.join("logs");
     let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("rapier_desk=info,rapier_core=info,warn"));
+        .unwrap_or_else(|_| EnvFilter::new("rapier_desk=info,rapier_core=info,rapier_ctp_bridge=info,warn"));
 
     let stderr_layer = tracing_subscriber::fmt::layer()
         .with_target(true)

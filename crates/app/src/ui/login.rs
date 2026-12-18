@@ -1,5 +1,8 @@
+use std::path::PathBuf;
+
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use crate::engine::brokers::{primary_md_front, primary_trading_front};
 use crate::engine::types::{EngineCommand, SessionPhase};
 use crate::ui::theme::Theme;
 use crate::ui::{ActiveInputField, RapierDeskApp};
@@ -119,8 +122,8 @@ pub fn render_login_screen(
                         .text_color(Theme::text_muted())
                         .child(format!(
                             "TD: {}  |  MD: {}",
-                            selected_broker.primary_trading_front(),
-                            selected_broker.primary_md_front()
+                            primary_trading_front(&selected_broker),
+                            primary_md_front(&selected_broker)
                         )),
                 ),
         )
@@ -163,8 +166,8 @@ pub fn render_login_screen(
                         .on_click(cx.listener(|this, _, _, cx| {
                             let path = this.brokers_xml_path.trim().to_owned();
                             if !path.is_empty() {
-                                this.config.last_brokers_xml_path = Some(path.clone());
-                                this.config.save();
+                                this.config.brokers_xml_path = Some(PathBuf::from(&path));
+                                this.persist_config_async();
                                 this.send_cmd(EngineCommand::LoadBrokersXml { path });
                                 cx.notify();
                             }
