@@ -16,6 +16,7 @@ fn main() {
         ("macos", "aarch64") | ("macos", "x86_64") => {
             let vendor_dir = workspace_root.join("vendor/macos");
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", vendor_dir.display());
+            println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
         }
         ("linux", "x86_64") => {
             let vendor_dir = workspace_root.join("vendor/linux-x86_64");

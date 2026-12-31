@@ -32,3 +32,6 @@ rustc-ice-*.txt
 broker.xml
 brokers.xml
 /assets/broker.xml
+
+# Release packaging outputs
+dist/
