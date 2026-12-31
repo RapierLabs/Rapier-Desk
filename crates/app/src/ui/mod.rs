@@ -1,6 +1,7 @@
 mod bottom_tabs;
 mod chart_panel;
 mod depth_panel;
+mod ime;
 mod login;
 mod order_ticket;
 mod quote_board;
@@ -11,16 +12,16 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Point, SharedString,
-    Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Pixels, Point,
+    SharedString, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_kit::component::IndexPath;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::theme::Theme as KitTheme;
 use rapier_core::{
     AppConfig, BrokerConfig, ChartPeriod, Direction, Exchange, Instrument, LocalePreference,
-    ThemePreference,
+    SavedCredentials, ThemePreference,
 };
 use rust_i18n::t;
 
@@ -145,6 +146,7 @@ pub struct RapierDeskApp {
     pub new_password_input: Entity<InputState>,
     pub broker_select: Entity<SelectState<SearchableVec<BrokerOption>>>,
     pub server_select: Entity<SelectState<SearchableVec<ServerOption>>>,
+    password_ime_guard: ime::PasswordImeGuard,
 
     pub login_broker_idx: usize,
     pub login_server_idx: usize,
@@ -153,6 +155,10 @@ pub struct RapierDeskApp {
     brokers_dirty: bool,
     servers_dirty: bool,
     last_broker_count: usize,
+    last_applied_credentials_seq: u64,
+    pending_credentials_fill: Option<(String, Option<SavedCredentials>)>,
+    credentials_loaded_for_broker: Option<String>,
+    pub has_saved_credentials: bool,
     auto_confirm_settlement: bool,
 
     // Trading workspace state
@@ -241,6 +247,7 @@ impl RapierDeskApp {
             InputState::new(window, cx)
                 .placeholder(t!("login.password_placeholder").into_owned())
                 .masked(true)
+                .validate(|text, _| ime::is_valid_password_input(text))
         });
         let auth_code_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("login.auth_code_placeholder").into_owned())
@@ -257,6 +264,7 @@ impl RapierDeskApp {
             InputState::new(window, cx)
                 .placeholder(t!("login.pwd_modal.new_password_placeholder").into_owned())
                 .masked(true)
+                .validate(|text, _| ime::is_valid_password_input(text))
         });
 
         let initial_snap = UiSnapshot::default();
@@ -296,6 +304,15 @@ impl RapierDeskApp {
                     this.login_broker_idx = *idx;
                     this.login_server_idx = 0;
                     this.servers_dirty = true;
+                    let broker_id = this.selected_broker().broker_id;
+                    if broker_id != SIM_BROKER_ID && this.config.remember_credentials {
+                        this.send_cmd(EngineCommand::LoadCredentials { broker_id });
+                    } else {
+                        this.has_saved_credentials = false;
+                        if this.credentials_loaded_for_broker.is_some() {
+                            this.pending_credentials_fill = Some((broker_id, None));
+                        }
+                    }
                     cx.notify();
                 }
             },
@@ -309,6 +326,24 @@ impl RapierDeskApp {
                 }
             },
         );
+        let sub_pwd_ime = cx.subscribe_in(
+            &password_input,
+            window,
+            |this, _input, event: &InputEvent, window, _cx| match event {
+                InputEvent::Focus => this.password_ime_guard.activate(window),
+                InputEvent::Blur => this.password_ime_guard.deactivate(Some(window)),
+                _ => {}
+            },
+        );
+        let sub_new_pwd_ime = cx.subscribe_in(
+            &new_password_input,
+            window,
+            |this, _input, event: &InputEvent, window, _cx| match event {
+                InputEvent::Focus => this.password_ime_guard.activate(window),
+                InputEvent::Blur => this.password_ime_guard.deactivate(Some(window)),
+                _ => {}
+            },
+        );
 
         let ticket_volume = config.default_order_volume.max(1);
         let ticket_slippage_ticks = config.default_slippage_ticks;
@@ -316,7 +351,7 @@ impl RapierDeskApp {
         let mut app = Self {
             cmd_tx,
             focus_handle,
-            _subscriptions: vec![sub_broker, sub_server],
+            _subscriptions: vec![sub_broker, sub_server, sub_pwd_ime, sub_new_pwd_ime],
             config,
             snapshot: initial_snap,
             user_id_input,
@@ -327,6 +362,7 @@ impl RapierDeskApp {
             new_password_input,
             broker_select,
             server_select,
+            password_ime_guard: ime::PasswordImeGuard::default(),
             login_broker_idx: 0,
             login_server_idx: 0,
             simulate_pwd_change: false,
@@ -334,6 +370,10 @@ impl RapierDeskApp {
             brokers_dirty: true,
             servers_dirty: true,
             last_broker_count: 0,
+            last_applied_credentials_seq: 0,
+            pending_credentials_fill: None,
+            credentials_loaded_for_broker: None,
+            has_saved_credentials: false,
             auto_confirm_settlement: auto_login_sim,
             exchange_filter: ExchangeFilter::All,
             selected_instrument: "rb2510".to_owned(),
@@ -407,12 +447,39 @@ impl RapierDeskApp {
                 && let Some(idx) = snap.brokers.iter().position(|b| &b.broker_id == last_id)
             {
                 self.login_broker_idx = idx;
-                self.login_server_idx = 0;
+                self.login_server_idx = self
+                    .config
+                    .last_server_name
+                    .as_deref()
+                    .and_then(|name| {
+                        snap.brokers[idx]
+                            .servers
+                            .iter()
+                            .position(|s| s.name == name)
+                    })
+                    .unwrap_or(0);
+            }
+            if !self.auto_confirm_settlement
+                && self.config.remember_credentials
+                && let Some(broker) = snap.brokers.get(self.login_broker_idx)
+                && broker.broker_id != SIM_BROKER_ID
+            {
+                self.send_cmd(EngineCommand::LoadCredentials {
+                    broker_id: broker.broker_id.clone(),
+                });
             }
         }
         if !snap.brokers.is_empty() && self.login_broker_idx >= snap.brokers.len() {
             self.login_broker_idx = 0;
             self.login_server_idx = 0;
+        }
+
+        if let Some(res) = &snap.loaded_credentials
+            && res.seq > self.last_applied_credentials_seq
+        {
+            self.last_applied_credentials_seq = res.seq;
+            self.pending_credentials_fill =
+                Some((res.broker_id.clone(), res.credentials.clone()));
         }
 
         if brokers_changed {
@@ -447,6 +514,47 @@ impl RapierDeskApp {
                 state.set_items(SearchableVec::new(options), window, cx);
                 state.set_selected_index(Some(IndexPath::new(sel_idx)), window, cx);
             });
+        }
+
+        if let Some((broker_id, maybe_creds)) = self.pending_credentials_fill.take()
+            && self.selected_broker().broker_id == broker_id
+        {
+            match maybe_creds {
+                Some(creds) => {
+                    self.user_id_input.update(cx, |s, cx| {
+                        s.set_value(creds.user_id, window, cx);
+                    });
+                    self.password_input.update(cx, |s, cx| {
+                        s.set_value(creds.password, window, cx);
+                    });
+                    self.app_id_input.update(cx, |s, cx| {
+                        s.set_value(creds.app_id, window, cx);
+                    });
+                    self.auth_code_input.update(cx, |s, cx| {
+                        s.set_value(creds.auth_code, window, cx);
+                    });
+                    self.has_saved_credentials = true;
+                    self.credentials_loaded_for_broker = Some(broker_id);
+                }
+                None => {
+                    self.has_saved_credentials = false;
+                    if self.credentials_loaded_for_broker.is_some() {
+                        self.user_id_input.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                        });
+                        self.password_input.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                        });
+                        self.app_id_input.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                        });
+                        self.auth_code_input.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                        });
+                        self.credentials_loaded_for_broker = None;
+                    }
+                }
+            }
         }
     }
 
@@ -573,6 +681,11 @@ impl RapierDeskApp {
         let auth_code = self.auth_code_input.read(cx).value().trim().to_owned();
 
         self.config.last_broker_id = Some(broker.broker_id.clone());
+        self.config.last_server_name = broker
+            .servers
+            .get(self.login_server_idx)
+            .map(|s| s.name.clone())
+            .filter(|s| !s.is_empty());
         self.persist_config_async();
 
         self.send_cmd(EngineCommand::Login(LoginCommand {
@@ -582,6 +695,7 @@ impl RapierDeskApp {
             password,
             app_id,
             auth_code,
+            remember_credentials: self.config.remember_credentials,
             simulate_password_change: self.simulate_pwd_change,
         }));
     }
@@ -594,8 +708,31 @@ impl RapierDeskApp {
             password: "sim-password".to_owned(),
             app_id: "rapier_desk_mvp".to_owned(),
             auth_code: "0000000000000000".to_owned(),
+            remember_credentials: false,
             simulate_password_change: self.simulate_pwd_change,
         }));
+    }
+
+    pub fn clear_saved_credentials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let broker_id = self.selected_broker().broker_id;
+        self.user_id_input.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+        });
+        self.password_input.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+        });
+        self.app_id_input.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+        });
+        self.auth_code_input.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+        });
+        self.has_saved_credentials = false;
+        self.credentials_loaded_for_broker = None;
+        if broker_id != SIM_BROKER_ID {
+            self.send_cmd(EngineCommand::DeleteCredentials { broker_id });
+        }
+        cx.notify();
     }
 
     pub fn submit_current_ticket(&mut self) {
@@ -777,6 +914,20 @@ fn build_server_options(servers: &[rapier_core::BrokerServer]) -> Vec<ServerOpti
 impl Render for RapierDeskApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_dropdown_models(window, cx);
+
+        let any_password_focused = match &self.snapshot.phase {
+            SessionPhase::Disconnected
+            | SessionPhase::Connecting
+            | SessionPhase::Authenticating
+            | SessionPhase::LoggingIn => self.password_input.read(cx).focus_handle(cx).is_focused(window),
+            SessionPhase::PasswordChangeRequired { .. } => {
+                self.new_password_input.read(cx).focus_handle(cx).is_focused(window)
+            }
+            SessionPhase::SettlementPending { .. } | SessionPhase::Ready => false,
+        };
+        if self.password_ime_guard.is_active() && !any_password_focused {
+            self.password_ime_guard.deactivate(Some(window));
+        }
 
         let content = match &self.snapshot.phase {
             SessionPhase::Disconnected

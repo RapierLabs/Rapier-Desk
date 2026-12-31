@@ -809,6 +809,7 @@ fn config_store_roundtrip_toml_and_json() {
         last_broker_id: Some("9999".to_owned()),
         last_server_name: Some("电信1".to_owned()),
         brokers_xml_path: Some(dir.path().join("brokers.xml")),
+        remember_credentials: false,
         ui_refresh_interval_ms: 5, // below guardrail -> clamped to 16
         theme_mode: ThemePreference::Light,
         locale: LocalePreference::En,
@@ -984,4 +985,93 @@ fn intraday_series_aggregates_ticks_resamples_and_computes_sma() {
     assert_eq!(sample.bars_1m.len(), 210);
     assert_eq!(sample.timeshare.len(), 210);
     assert_eq!(sample.bars_for_period(rapier_core::ChartPeriod::Min5).len(), 42);
+}
+
+// ============================================================================
+// 6. Credentials Abstraction & Redaction
+// ============================================================================
+
+#[test]
+fn saved_credentials_roundtrip_and_debug_redacts_secrets() {
+    let creds = SavedCredentials {
+        user_id: "88001234".to_owned(),
+        password: "SuperSecretPassword!".to_owned(),
+        app_id: "client_rapier_1.0".to_owned(),
+        auth_code: "AUTH-SECRET-9876".to_owned(),
+    };
+    assert!(!creds.is_empty());
+    assert!(SavedCredentials::default().is_empty());
+    assert!(
+        SavedCredentials {
+            user_id: "  ".to_owned(),
+            password: String::new(),
+            app_id: "\t".to_owned(),
+            auth_code: String::new(),
+        }
+        .is_empty()
+    );
+
+    let json = serde_json::to_string(&creds).unwrap();
+    let decoded: SavedCredentials = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded, creds);
+
+    let dbg = format!("{creds:?}");
+    assert!(dbg.contains("88001234"));
+    assert!(dbg.contains("client_rapier_1.0"));
+    assert!(!dbg.contains("SuperSecretPassword!"));
+    assert!(!dbg.contains("AUTH-SECRET-9876"));
+    assert!(dbg.contains("[REDACTED]"));
+}
+
+#[test]
+fn memory_credential_store_crud_and_idempotent_delete() {
+    let store = MemoryCredentialStore::new();
+    assert_eq!(broker_credential_account(" 9999 "), "broker:9999");
+
+    // Load missing returns None
+    assert_eq!(store.load("9999").unwrap(), None);
+
+    // Save & load
+    let initial = SavedCredentials {
+        user_id: "10001".to_owned(),
+        password: "pw1".to_owned(),
+        app_id: "app1".to_owned(),
+        auth_code: "auth1".to_owned(),
+    };
+    store.save("9999", &initial).unwrap();
+    assert_eq!(store.load("9999").unwrap(), Some(initial));
+
+    // Overwrite
+    let updated = SavedCredentials {
+        user_id: "10001".to_owned(),
+        password: "pw2".to_owned(),
+        app_id: "app1".to_owned(),
+        auth_code: "auth2".to_owned(),
+    };
+    store.save("9999", &updated).unwrap();
+    assert_eq!(store.load("9999").unwrap(), Some(updated));
+
+    // Other broker unaffected
+    assert_eq!(store.load("0052").unwrap(), None);
+
+    // Delete & idempotent second delete
+    store.delete("9999").unwrap();
+    assert_eq!(store.load("9999").unwrap(), None);
+    store.delete("9999").unwrap();
+}
+
+#[test]
+fn app_config_remember_credentials_defaults_true_and_never_stores_secrets() {
+    let legacy_toml = r#"
+watchlist = ["rb2510"]
+default_order_volume = 1
+"#;
+    let parsed = AppConfig::from_str_format(legacy_toml, ConfigFormat::Toml).unwrap();
+    assert!(parsed.remember_credentials);
+
+    let serialized = parsed.to_string_format(ConfigFormat::Toml).unwrap();
+    assert!(serialized.contains("remember_credentials = true"));
+    assert!(!serialized.contains("password"));
+    assert!(!serialized.contains("auth_code"));
+    assert!(!serialized.contains("app_id"));
 }

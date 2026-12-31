@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use gpui::{AnyElement, App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputContentType};
 use gpui_kit::component::select::{Select, SelectItem};
 use rapier_core::{LocalePreference, ThemePreference};
 use rust_i18n::t;
@@ -250,12 +251,16 @@ pub fn render_login_screen(
                 .gap(px(12.0))
                 .child(div().flex_1().child(field_group(
                     &t!("login.user_id"),
-                    Input::new(&app.user_id_input).cleanable(true),
+                    Input::new(&app.user_id_input)
+                        .cleanable(true)
+                        .content_type(InputContentType::Username),
                     &theme,
                 )))
                 .child(div().flex_1().child(field_group(
                     &t!("login.password"),
-                    Input::new(&app.password_input).mask_toggle(),
+                    Input::new(&app.password_input)
+                        .mask_toggle()
+                        .content_type(InputContentType::Password),
                     &theme,
                 ))),
         )
@@ -274,6 +279,34 @@ pub fn render_login_screen(
                     Input::new(&app.app_id_input).cleanable(true),
                     &theme,
                 ))),
+        )
+        // Keychain credential persistence row
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    Checkbox::new("chk-remember-credentials")
+                        .small()
+                        .checked(app.config.remember_credentials)
+                        .label(t!("login.remember_credentials").into_owned())
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.config.remember_credentials = *checked;
+                            this.persist_config_async();
+                            cx.notify();
+                        })),
+                )
+                .children(app.has_saved_credentials.then(|| {
+                    Button::new("btn-clear-saved-credentials")
+                        .ghost()
+                        .xsmall()
+                        .label(t!("login.clear_saved_credentials").into_owned())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_saved_credentials(window, cx);
+                        }))
+                })),
         )
         .child(div().h(px(1.0)).w_full().bg(theme.border))
         // Bottom section: Broker & Server dropdowns (gpui-kit Select)
@@ -426,7 +459,9 @@ pub fn render_password_change_modal(
         )
         .child(field_group(
             &t!("login.pwd_modal.new_password"),
-            Input::new(&app.new_password_input).mask_toggle(),
+            Input::new(&app.new_password_input)
+                .mask_toggle()
+                .content_type(InputContentType::NewPassword),
             &theme,
         ))
         .children(app.snapshot.last_notice.as_ref().map(|n| {

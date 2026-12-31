@@ -6,6 +6,7 @@
 pub mod broker_xml;
 pub mod chart;
 pub mod config;
+pub mod credentials;
 pub mod error;
 pub mod model;
 pub mod order_engine;
@@ -20,6 +21,10 @@ pub use chart::{ChartPeriod, IntradaySeries, OhlcvBar, TimesharePoint, compute_s
 pub use config::{
     APP_DIR_NAME, AppConfig, AppConfigStore, ConfigFormat, LayoutConfig, LocalePreference,
     PlatformKind, ThemePreference, default_app_data_dir, resolve_platform_app_data_dir,
+};
+pub use credentials::{
+    CredentialStore, KEYCHAIN_SERVICE, KeyringCredentialStore, MemoryCredentialStore,
+    SavedCredentials, broker_credential_account,
 };
 pub use error::CoreError;
 pub use model::{

@@ -51,4 +51,7 @@ pub enum CoreError {
 
     #[error("unable to determine OS standard application data directory")]
     ConfigDirUnavailable,
+
+    #[error("credential store error: {0}")]
+    CredentialStore(String),
 }

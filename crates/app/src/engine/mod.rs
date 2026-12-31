@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use rapier_core::{
-    AppConfig, AppConfigStore, AutoOffsetPriority, ConfigFormat, Direction, OrderPlan, OrderStatus,
-    PricingMode, default_app_data_dir, parse_brokers_xml_file, plan_order, plan_reverse_position,
+    AppConfig, AppConfigStore, AutoOffsetPriority, ConfigFormat, CredentialStore, Direction,
+    KeyringCredentialStore, OrderPlan, OrderStatus, PricingMode, SavedCredentials,
+    default_app_data_dir, parse_brokers_xml_file, plan_order, plan_reverse_position,
 };
 use rapier_ctp_bridge::{
     AuthenticateRequest, CtpConnectionConfig, CtpDirection, CtpEvent, CtpGateway, CtpHedgeFlag,
@@ -20,14 +21,14 @@ use rapier_ctp_bridge::{
 };
 
 use crate::engine::brokers::{
-    builtin_simulation_broker, default_brokers_xml_path, is_simulation_broker,
+    SIM_BROKER_ID, builtin_simulation_broker, default_brokers_xml_path, is_simulation_broker,
 };
 use crate::engine::state::{
     EngineState, dir_to_ctp, offset_to_ctp, shanghai_clock_str, shanghai_trading_day_str,
 };
 use crate::engine::types::{
-    EngineCommand, LoginCommand, NoticeLevel, OrderSubmitCommand, SessionPhase, UiSnapshot,
-    format_price,
+    EngineCommand, LoadedCredentialsResult, LoginCommand, NoticeLevel, OrderSubmitCommand,
+    SessionPhase, UiSnapshot, format_price,
 };
 
 /// Simulation market data tick cadence (180ms for lively, readable terminal updates).
@@ -108,16 +109,28 @@ struct EngineRuntime {
     query_queue: VecDeque<QueuedQuery>,
     query_limiter: QueryRateLimiter,
     config_store: Option<AppConfigStore>,
+    credential_store: Box<dyn CredentialStore>,
     /// Tracks whether we are receiving a fresh position/detail query batch to replace stale rows.
     receiving_positions: bool,
     receiving_position_details: bool,
     sim_seeded: bool,
-    /// Instruments already subscribed to market data in the current session.
+    /// Tracks whether the market-data front has completed `RspMdLogin`.
+    md_logged_in: bool,
+    /// Instruments desired for market-data subscription (retained across MD reconnects).
+    desired_subscriptions: HashSet<String>,
+    /// Instruments already subscribed to market data on the active MD connection.
     subscribed_instruments: HashSet<String>,
 }
 
 impl EngineRuntime {
     fn new(config: &AppConfig) -> Self {
+        Self::new_with_credential_store(config, Box::new(KeyringCredentialStore::new()))
+    }
+
+    fn new_with_credential_store(
+        config: &AppConfig,
+        credential_store: Box<dyn CredentialStore>,
+    ) -> Self {
         let mut state = EngineState::new();
         let xml_path = config
             .brokers_xml_path
@@ -154,20 +167,43 @@ impl EngineRuntime {
             query_queue: VecDeque::new(),
             query_limiter: QueryRateLimiter::default_ctp(),
             config_store,
+            credential_store,
             receiving_positions: false,
             receiving_position_details: false,
             sim_seeded: false,
+            md_logged_in: false,
+            desired_subscriptions: HashSet::new(),
             subscribed_instruments: HashSet::new(),
         }
     }
 
+    fn publish_loaded_credentials(
+        &mut self,
+        broker_id: String,
+        credentials: Option<SavedCredentials>,
+    ) {
+        self.state.credentials_seq += 1;
+        self.state.loaded_credentials = Some(LoadedCredentialsResult {
+            seq: self.state.credentials_seq,
+            broker_id,
+            credentials,
+        });
+        self.state.dirty = true;
+    }
+
     fn subscribe_new_instruments(&mut self, ids: &[String]) -> usize {
-        let to_sub: Vec<String> = ids
-            .iter()
-            .filter(|id| !id.is_empty() && !self.subscribed_instruments.contains(id.as_str()))
-            .cloned()
-            .collect();
-        if to_sub.is_empty() {
+        let mut seen = HashSet::new();
+        let mut to_sub = Vec::new();
+        for id in ids {
+            if id.is_empty() {
+                continue;
+            }
+            self.desired_subscriptions.insert(id.clone());
+            if !self.subscribed_instruments.contains(id.as_str()) && seen.insert(id.as_str()) {
+                to_sub.push(id.clone());
+            }
+        }
+        if to_sub.is_empty() || !self.md_logged_in {
             return 0;
         }
         if let Some(active) = &self.gateway {
@@ -184,6 +220,17 @@ impl EngineRuntime {
             return to_sub.len();
         }
         0
+    }
+
+    fn flush_desired_subscriptions(&mut self) -> usize {
+        let mut pending: Vec<String> = self
+            .desired_subscriptions
+            .iter()
+            .filter(|id| !self.subscribed_instruments.contains(id.as_str()))
+            .cloned()
+            .collect();
+        pending.sort();
+        self.subscribe_new_instruments(&pending)
     }
 
     fn enqueue_query(&mut self, q: QueuedQuery) {
@@ -271,6 +318,60 @@ impl EngineRuntime {
                 }
             }
             EngineCommand::LoadBrokersXml { path } => self.handle_load_brokers_xml(&path),
+            EngineCommand::LoadCredentials { broker_id } => {
+                if broker_id.trim().is_empty() || broker_id == SIM_BROKER_ID {
+                    self.publish_loaded_credentials(broker_id, None);
+                } else {
+                    match self.credential_store.load(&broker_id) {
+                        Ok(creds) => self.publish_loaded_credentials(broker_id, creds),
+                        Err(err) => {
+                            tracing::warn!(
+                                broker_id = %broker_id,
+                                error = %err,
+                                "Failed to load credentials from OS keychain"
+                            );
+                            self.publish_loaded_credentials(broker_id, None);
+                        }
+                    }
+                }
+            }
+            EngineCommand::SaveCredentials {
+                broker_id,
+                credentials,
+            } => {
+                if broker_id != SIM_BROKER_ID
+                    && !credentials.is_empty()
+                    && let Err(err) = self.credential_store.save(&broker_id, &credentials)
+                {
+                    tracing::warn!(
+                        broker_id = %broker_id,
+                        error = %err,
+                        "Failed to save credentials to OS keychain"
+                    );
+                    self.state.push_notice(
+                        NoticeLevel::Warning,
+                        format!("保存凭据到系统钥匙串失败: {err}"),
+                    );
+                }
+            }
+            EngineCommand::DeleteCredentials { broker_id } => {
+                if broker_id != SIM_BROKER_ID {
+                    match self.credential_store.delete(&broker_id) {
+                        Ok(()) => {
+                            self.publish_loaded_credentials(broker_id, None);
+                            self.state
+                                .push_notice(NoticeLevel::Info, "已从系统钥匙串清除该期货公司的凭据");
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                broker_id = %broker_id,
+                                error = %err,
+                                "Failed to delete credentials from OS keychain"
+                            );
+                        }
+                    }
+                }
+            }
             EngineCommand::SaveConfig(cfg) => {
                 if let Some(store) = &self.config_store
                     && let Err(err) = store.save(&cfg, ConfigFormat::Toml)
@@ -290,6 +391,8 @@ impl EngineRuntime {
         self.handle_disconnect();
         self.state.reset_session_data();
         self.sim_seeded = false;
+        self.md_logged_in = false;
+        self.desired_subscriptions.clear();
         self.subscribed_instruments.clear();
 
         let is_sim = is_simulation_broker(&req.broker);
@@ -308,6 +411,31 @@ impl EngineRuntime {
                 self.state
                     .push_notice(NoticeLevel::Error, "请输入授权码 (AuthCode)");
                 return;
+            }
+
+            if req.remember_credentials {
+                let creds = SavedCredentials {
+                    user_id: req.user_id.clone(),
+                    password: req.password.clone(),
+                    app_id: req.app_id.clone(),
+                    auth_code: req.auth_code.clone(),
+                };
+                if let Err(err) = self
+                    .credential_store
+                    .save(&req.broker.broker_id, &creds)
+                {
+                    tracing::warn!(
+                        broker_id = %req.broker.broker_id,
+                        error = %err,
+                        "Failed to save credentials to OS keychain on login"
+                    );
+                }
+            } else if let Err(err) = self.credential_store.delete(&req.broker.broker_id) {
+                tracing::warn!(
+                    broker_id = %req.broker.broker_id,
+                    error = %err,
+                    "Failed to delete credentials from OS keychain on login"
+                );
             }
         }
 
@@ -429,6 +557,9 @@ impl EngineRuntime {
         }
         self.pending_login = None;
         self.query_queue.clear();
+        self.md_logged_in = false;
+        self.desired_subscriptions.clear();
+        self.subscribed_instruments.clear();
         self.state.phase = SessionPhase::Disconnected;
         self.state.account.md_connected = false;
         self.state.account.td_connected = false;
@@ -810,6 +941,8 @@ impl EngineRuntime {
                 );
             }
             CtpEvent::MdFrontDisconnected { reason } => {
+                self.md_logged_in = false;
+                self.subscribed_instruments.clear();
                 self.state.account.md_connected = false;
                 self.state.push_notice(
                     NoticeLevel::Warning,
@@ -878,10 +1011,20 @@ impl EngineRuntime {
             }
             CtpEvent::RspMdLogin { error, .. } => {
                 if let Some(err) = error {
+                    self.md_logged_in = false;
                     self.state.push_notice(
                         NoticeLevel::Warning,
                         format!("MD login error ({}): {}", err.error_id, err.error_msg),
                     );
+                } else {
+                    self.md_logged_in = true;
+                    let flushed = self.flush_desired_subscriptions();
+                    if flushed > 0 {
+                        tracing::info!(
+                            resubscribed = flushed,
+                            "Flushed queued market data subscriptions after MD login"
+                        );
+                    }
                 }
             }
             CtpEvent::RspPasswordUpdate { error, .. } => {
@@ -891,6 +1034,26 @@ impl EngineRuntime {
                         format!("Password update rejected ({}): {}", err.error_id, err.error_msg),
                     );
                 } else {
+                    if let Some(login) = &self.pending_login
+                        && !is_simulation_broker(&login.broker)
+                        && login.remember_credentials
+                    {
+                        let creds = SavedCredentials {
+                            user_id: login.user_id.clone(),
+                            password: login.password.clone(),
+                            app_id: login.app_id.clone(),
+                            auth_code: login.auth_code.clone(),
+                        };
+                        if let Err(err) =
+                            self.credential_store.save(&login.broker.broker_id, &creds)
+                        {
+                            tracing::warn!(
+                                broker_id = %login.broker.broker_id,
+                                error = %err,
+                                "Failed to update password in OS keychain"
+                            );
+                        }
+                    }
                     self.state
                         .push_notice(NoticeLevel::Success, "Password updated successfully");
                     self.enqueue_query(QueuedQuery::SettlementInfo);
@@ -978,9 +1141,9 @@ impl EngineRuntime {
                 self.state.phase = SessionPhase::Ready;
                 self.enqueue_query(QueuedQuery::Instruments);
                 self.enqueue_query(QueuedQuery::Trades);
-                self.enqueue_query(QueuedQuery::TradingAccount);
                 self.enqueue_query(QueuedQuery::Positions);
                 self.enqueue_query(QueuedQuery::PositionDetails);
+                self.enqueue_query(QueuedQuery::TradingAccount);
                 self.enqueue_query(QueuedQuery::Orders);
 
                 self.state.push_notice(
@@ -1008,7 +1171,9 @@ impl EngineRuntime {
                     let count = self.state.instruments.len();
                     self.state.push_notice(
                         NoticeLevel::Success,
-                        format!("Synced {count} contract(s); awaiting today's trades for auto-subscription"),
+                        format!(
+                            "Synced {count} contract(s); awaiting trades & positions for auto-subscription"
+                        ),
                     );
                 }
             }
@@ -1050,6 +1215,31 @@ impl EngineRuntime {
                 }
                 if is_last {
                     self.receiving_positions = false;
+                    let mut held_ids: Vec<String> = self
+                        .state
+                        .position_summaries
+                        .values()
+                        .filter(|p| p.total_volume > 0 && !p.instrument_id.is_empty())
+                        .map(|p| p.instrument_id.clone())
+                        .collect();
+                    held_ids.sort();
+                    held_ids.dedup();
+                    let newly_sub = self.subscribe_new_instruments(&held_ids);
+                    if newly_sub > 0 {
+                        tracing::info!(
+                            held_contracts = held_ids.len(),
+                            newly_subscribed = newly_sub,
+                            "Subscribed market data for held position contracts"
+                        );
+                        self.state.push_notice(
+                            NoticeLevel::Success,
+                            format!(
+                                "已默认订阅持仓合约行情 {} 个 ({})",
+                                held_ids.len(),
+                                held_ids.join(", ")
+                            ),
+                        );
+                    }
                 }
             }
             CtpEvent::RspQryInvestorPositionDetail {
@@ -1071,6 +1261,16 @@ impl EngineRuntime {
                 }
                 if is_last {
                     self.receiving_position_details = false;
+                    let mut detail_ids: Vec<String> = self
+                        .state
+                        .position_details
+                        .iter()
+                        .filter(|d| d.volume > 0 && !d.instrument_id.is_empty())
+                        .map(|d| d.instrument_id.clone())
+                        .collect();
+                    detail_ids.sort();
+                    detail_ids.dedup();
+                    self.subscribe_new_instruments(&detail_ids);
                 }
             }
             CtpEvent::RspQryOrder { data, .. } => {
@@ -1092,40 +1292,30 @@ impl EngineRuntime {
                     self.state.ingest_trade(trade);
                 }
                 if is_last {
-                    let trading_day = self.state.account.snapshot.trading_day.as_str();
-                    let mut today_traded: Vec<String> = self
+                    let mut traded_ids: Vec<String> = self
                         .state
                         .trades_by_id
                         .values()
-                        .filter(|t| {
-                            trading_day.is_empty()
-                                || t.trading_day.is_empty()
-                                || t.trading_day == trading_day
-                        })
+                        .filter(|t| !t.instrument_id.is_empty())
                         .map(|t| t.instrument_id.clone())
                         .collect();
-                    today_traded.sort();
-                    today_traded.dedup();
+                    traded_ids.sort();
+                    traded_ids.dedup();
 
-                    let newly_sub = self.subscribe_new_instruments(&today_traded);
-                    let total_today = today_traded.len();
-                    if total_today > 0 {
+                    let newly_sub = self.subscribe_new_instruments(&traded_ids);
+                    let total_traded = traded_ids.len();
+                    if total_traded > 0 {
                         tracing::info!(
-                            today_traded = total_today,
+                            traded_contracts = total_traded,
                             newly_subscribed = newly_sub,
-                            "Subscribed market data for today's traded contracts only"
+                            "Subscribed market data for traded contracts"
                         );
                         self.state.push_notice(
                             NoticeLevel::Success,
                             format!(
-                                "已默认订阅今日成交合约 {total_today} 个 ({})",
-                                today_traded.join(", ")
+                                "已默认订阅成交合约行情 {total_traded} 个 ({})",
+                                traded_ids.join(", ")
                             ),
-                        );
-                    } else {
-                        self.state.push_notice(
-                            NoticeLevel::Info,
-                            "今日暂无成交记录，默认未订阅行情合约",
                         );
                     }
                 }
@@ -1311,7 +1501,8 @@ mod tests {
 
     #[test]
     fn end_to_end_sim_ctp_gateway_pipeline() {
-        let mut rt = EngineRuntime::new(&AppConfig::default());
+        let store = Box::new(rapier_core::MemoryCredentialStore::new());
+        let mut rt = EngineRuntime::new_with_credential_store(&AppConfig::default(), store);
 
         rt.handle_command(EngineCommand::Login(LoginCommand {
             broker: builtin_simulation_broker(),
@@ -1320,6 +1511,7 @@ mod tests {
             password: "sim-password".to_owned(),
             app_id: "rapier_desk_mvp".to_owned(),
             auth_code: "0000000000000000".to_owned(),
+            remember_credentials: false,
             simulate_password_change: false,
         }));
 
@@ -1332,7 +1524,7 @@ mod tests {
             SessionPhase::SettlementPending { .. }
         ));
 
-        // Confirm settlement -> Ready -> instruments, account, positions, and market data flow through CtpEvent.
+        // Confirm settlement -> Ready -> instruments, trades, positions, account, and market data flow through CtpEvent.
         rt.handle_command(EngineCommand::ConfirmSettlement);
         for _ in 0..10 {
             rt.pump_queries();
@@ -1341,10 +1533,12 @@ mod tests {
         assert!(rt.state.phase.is_ready());
         assert!(!rt.state.quotes.is_empty());
         assert!(!rt.state.position_summaries.is_empty());
-        // Startup auto-subscription only subscribes contracts traded today (rb2510), not all contracts.
-        assert_eq!(rt.subscribed_instruments.len(), 1);
+        // Startup auto-subscription subscribes all traded & held contracts (rb2510, au2506, IF2506), not untraded contracts (m2509).
+        assert_eq!(rt.subscribed_instruments.len(), 3);
         assert!(rt.subscribed_instruments.contains("rb2510"));
-        assert!(!rt.subscribed_instruments.contains("IF2506"));
+        assert!(rt.subscribed_instruments.contains("au2506"));
+        assert!(rt.subscribed_instruments.contains("IF2506"));
+        assert!(!rt.subscribed_instruments.contains("m2509"));
 
         // Submit an aggressive Counterparty Buy order on rb2510 through core order_engine + SimCtpGateway.
         let trades_before = rt.state.trades_by_id.len();
@@ -1371,7 +1565,8 @@ mod tests {
 
     #[test]
     fn trading_account_query_and_tick_floating_pnl_calculation() {
-        let mut rt = EngineRuntime::new(&AppConfig::default());
+        let store = Box::new(rapier_core::MemoryCredentialStore::new());
+        let mut rt = EngineRuntime::new_with_credential_store(&AppConfig::default(), store);
 
         rt.handle_command(EngineCommand::Login(LoginCommand {
             broker: builtin_simulation_broker(),
@@ -1380,6 +1575,7 @@ mod tests {
             password: "sim-password".to_owned(),
             app_id: "rapier_desk_mvp".to_owned(),
             auth_code: "0000000000000000".to_owned(),
+            remember_credentials: false,
             simulate_password_change: false,
         }));
         for _ in 0..8 {
@@ -1422,5 +1618,142 @@ mod tests {
         }
         let anchored_price = *rt.state.position_baseline_prices.get("rb2510").unwrap();
         assert!((anchored_price - (base_rb_price + 10.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn md_reconnect_resubscribes_traded_and_held_contracts() {
+        let store = Box::new(rapier_core::MemoryCredentialStore::new());
+        let mut rt = EngineRuntime::new_with_credential_store(&AppConfig::default(), store);
+
+        rt.handle_command(EngineCommand::Login(LoginCommand {
+            broker: builtin_simulation_broker(),
+            server_idx: 0,
+            user_id: "88001234".to_owned(),
+            password: "sim-password".to_owned(),
+            app_id: "rapier_desk_mvp".to_owned(),
+            auth_code: "0000000000000000".to_owned(),
+            remember_credentials: false,
+            simulate_password_change: false,
+        }));
+        for _ in 0..8 {
+            rt.pump_queries();
+            rt.drain_gateway_events();
+        }
+        rt.handle_command(EngineCommand::ConfirmSettlement);
+        for _ in 0..10 {
+            rt.pump_queries();
+            rt.drain_gateway_events();
+        }
+        assert_eq!(rt.subscribed_instruments.len(), 3);
+
+        // Simulate MD front disconnect: active subscriptions cleared, desired set retained.
+        rt.handle_ctp_event(CtpEvent::MdFrontDisconnected { reason: 4097 });
+        assert!(!rt.md_logged_in);
+        assert!(rt.subscribed_instruments.is_empty());
+        assert_eq!(rt.desired_subscriptions.len(), 3);
+
+        // Simulate successful MD re-login: all 3 desired contracts are automatically re-subscribed.
+        rt.handle_ctp_event(CtpEvent::RspMdLogin {
+            request_id: 99,
+            data: None,
+            error: None,
+        });
+        assert!(rt.md_logged_in);
+        assert_eq!(rt.subscribed_instruments.len(), 3);
+        assert!(rt.subscribed_instruments.contains("rb2510"));
+        assert!(rt.subscribed_instruments.contains("au2506"));
+        assert!(rt.subscribed_instruments.contains("IF2506"));
+    }
+
+    #[test]
+    fn keychain_commands_save_load_delete_and_password_update() {
+        let store = Arc::new(rapier_core::MemoryCredentialStore::new());
+        let store_ref = store.clone();
+        struct SharedStore(Arc<rapier_core::MemoryCredentialStore>);
+        impl CredentialStore for SharedStore {
+            fn load(&self, broker_id: &str) -> Result<Option<SavedCredentials>, rapier_core::CoreError> {
+                self.0.load(broker_id)
+            }
+            fn save(&self, broker_id: &str, creds: &SavedCredentials) -> Result<(), rapier_core::CoreError> {
+                self.0.save(broker_id, creds)
+            }
+            fn delete(&self, broker_id: &str) -> Result<(), rapier_core::CoreError> {
+                self.0.delete(broker_id)
+            }
+        }
+
+        let mut rt = EngineRuntime::new_with_credential_store(
+            &AppConfig::default(),
+            Box::new(SharedStore(store)),
+        );
+
+        // Simulation login never writes credentials to keychain even if remember_credentials=true.
+        rt.handle_command(EngineCommand::Login(LoginCommand {
+            broker: builtin_simulation_broker(),
+            server_idx: 0,
+            user_id: "88001234".to_owned(),
+            password: "sim-password".to_owned(),
+            app_id: "rapier_desk_mvp".to_owned(),
+            auth_code: "0000000000000000".to_owned(),
+            remember_credentials: true,
+            simulate_password_change: false,
+        }));
+        assert_eq!(store_ref.load(SIM_BROKER_ID).unwrap(), None);
+
+        // SaveCredentials & LoadCredentials roundtrip via UiSnapshot.
+        let creds = SavedCredentials {
+            user_id: "123456".to_owned(),
+            password: "OldPassword!1".to_owned(),
+            app_id: "simnow_client_test".to_owned(),
+            auth_code: "0000000000000000".to_owned(),
+        };
+        rt.handle_command(EngineCommand::SaveCredentials {
+            broker_id: "9999".to_owned(),
+            credentials: creds.clone(),
+        });
+        rt.handle_command(EngineCommand::LoadCredentials {
+            broker_id: "9999".to_owned(),
+        });
+        let snap1 = rt.state.build_snapshot();
+        let loaded = snap1.loaded_credentials.expect("loaded_credentials should be populated");
+        assert_eq!(loaded.broker_id, "9999");
+        assert_eq!(loaded.credentials, Some(creds));
+
+        // Password update refreshes saved password in keychain for non-simulation broker.
+        rt.pending_login = Some(LoginCommand {
+            broker: rapier_core::BrokerConfig {
+                broker_id: "9999".to_owned(),
+                broker_name: "SimNow".to_owned(),
+                broker_ename: Some("simnow".to_owned()),
+                servers: Vec::new(),
+            },
+            server_idx: 0,
+            user_id: "123456".to_owned(),
+            password: "NewPassword!2".to_owned(),
+            app_id: "simnow_client_test".to_owned(),
+            auth_code: "0000000000000000".to_owned(),
+            remember_credentials: true,
+            simulate_password_change: false,
+        });
+        rt.handle_ctp_event(CtpEvent::RspPasswordUpdate {
+            request_id: 7,
+            broker_id: "9999".to_owned(),
+            user_id: "123456".to_owned(),
+            error: None,
+        });
+        assert_eq!(
+            store_ref.load("9999").unwrap().unwrap().password,
+            "NewPassword!2"
+        );
+
+        // DeleteCredentials clears keychain and publishes None.
+        rt.handle_command(EngineCommand::DeleteCredentials {
+            broker_id: "9999".to_owned(),
+        });
+        assert_eq!(store_ref.load("9999").unwrap(), None);
+        let snap2 = rt.state.build_snapshot();
+        let cleared = snap2.loaded_credentials.unwrap();
+        assert!(cleared.seq > loaded.seq);
+        assert_eq!(cleared.credentials, None);
     }
 }

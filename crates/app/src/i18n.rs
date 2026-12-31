@@ -69,6 +69,8 @@ mod tests {
         "login.auth_code_placeholder",
         "login.app_id",
         "login.app_id_placeholder",
+        "login.remember_credentials",
+        "login.clear_saved_credentials",
         "login.broker_label",
         "login.broker_placeholder",
         "login.broker_search_placeholder",

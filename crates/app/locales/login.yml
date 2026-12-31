@@ -34,6 +34,12 @@ login.app_id:
 login.app_id_placeholder:
   zh-CN: "例如 client_rapier_1.0"
   en: "e.g. client_rapier_1.0"
+login.remember_credentials:
+  zh-CN: "记住账号、密码、AppID 与穿透码（系统钥匙串）"
+  en: "Save account, password, AppID & AuthCode (OS Keychain)"
+login.clear_saved_credentials:
+  zh-CN: "清除钥匙串记录"
+  en: "Clear Saved"
 
 login.broker_label:
   zh-CN: "期货公司 (共 %{count} 项)"

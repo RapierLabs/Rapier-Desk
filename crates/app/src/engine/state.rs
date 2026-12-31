@@ -16,7 +16,8 @@ use rapier_ctp_bridge::types::{
 
 use crate::engine::brokers::builtin_simulation_broker;
 use crate::engine::types::{
-    AccountUiState, EngineNotice, NoticeLevel, QuoteRow, SessionPhase, TickFlash, UiSnapshot,
+    AccountUiState, EngineNotice, LoadedCredentialsResult, NoticeLevel, QuoteRow, SessionPhase,
+    TickFlash, UiSnapshot,
 };
 
 /// Current `Asia/Shanghai` (`+08:00`) wall-clock string (`HH:MM:SS`).
@@ -100,6 +101,8 @@ pub struct EngineState {
     pub settlement_day: String,
     pub next_notice_id: u64,
     pub last_notice: Option<EngineNotice>,
+    pub credentials_seq: u64,
+    pub loaded_credentials: Option<LoadedCredentialsResult>,
     pub tick_count: u64,
     pub dirty: bool,
 }
@@ -132,6 +135,8 @@ impl EngineState {
             settlement_day: String::new(),
             next_notice_id: 1,
             last_notice: None,
+            credentials_seq: 0,
+            loaded_credentials: None,
             tick_count: 0,
             dirty: true,
         }
@@ -708,6 +713,7 @@ impl EngineState {
             last_processed_client_token: self.last_processed_client_token,
             pending_instruments,
             last_notice: self.last_notice.clone(),
+            loaded_credentials: self.loaded_credentials.clone(),
             tick_count: self.tick_count,
         }
     }

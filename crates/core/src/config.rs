@@ -193,6 +193,8 @@ pub struct AppConfig {
     pub last_server_name: Option<String>,
     #[serde(default)]
     pub brokers_xml_path: Option<PathBuf>,
+    #[serde(default = "default_true")]
+    pub remember_credentials: bool,
     /// UI flush interval in milliseconds (clamped to 16..=33ms for 30–60Hz coalescing).
     #[serde(default = "default_ui_refresh_interval_ms")]
     pub ui_refresh_interval_ms: u64,
@@ -229,6 +231,7 @@ impl Default for AppConfig {
             last_broker_id: None,
             last_server_name: None,
             brokers_xml_path: None,
+            remember_credentials: default_true(),
             ui_refresh_interval_ms: default_ui_refresh_interval_ms(),
             theme_mode: ThemePreference::default(),
             locale: LocalePreference::default(),

@@ -3,7 +3,7 @@
 use rapier_core::{
     AccountSnapshot, AppConfig, AutoOffsetPriority, BrokerConfig, Direction, Exchange, Instrument,
     IntradaySeries, OffsetFlag, OffsetIntent, Order, OrderStatus, PositionDetail, PositionSummary,
-    PricingMode, Tick, Trade, is_valid_market_price,
+    PricingMode, SavedCredentials, Tick, Trade, is_valid_market_price,
 };
 
 use crate::engine::brokers::builtin_simulation_broker;
@@ -184,7 +184,16 @@ pub struct LoginCommand {
     pub password: String,
     pub app_id: String,
     pub auth_code: String,
+    pub remember_credentials: bool,
     pub simulate_password_change: bool,
+}
+
+/// Result of an asynchronous keychain credential load/delete operation.
+#[derive(Debug, Clone)]
+pub struct LoadedCredentialsResult {
+    pub seq: u64,
+    pub broker_id: String,
+    pub credentials: Option<SavedCredentials>,
 }
 
 /// Order submission request sent from UI to Engine.
@@ -252,6 +261,16 @@ pub enum EngineCommand {
     LoadBrokersXml {
         path: String,
     },
+    LoadCredentials {
+        broker_id: String,
+    },
+    SaveCredentials {
+        broker_id: String,
+        credentials: SavedCredentials,
+    },
+    DeleteCredentials {
+        broker_id: String,
+    },
     /// Offload config persistence to background thread (never do sync disk I/O on GPUI thread).
     SaveConfig(AppConfig),
     Shutdown,
@@ -276,6 +295,7 @@ pub struct UiSnapshot {
     pub last_processed_client_token: u64,
     pub pending_instruments: Vec<String>,
     pub last_notice: Option<EngineNotice>,
+    pub loaded_credentials: Option<LoadedCredentialsResult>,
     pub tick_count: u64,
 }
 
@@ -297,6 +317,7 @@ impl Default for UiSnapshot {
             last_processed_client_token: 0,
             pending_instruments: Vec::new(),
             last_notice: None,
+            loaded_credentials: None,
             tick_count: 0,
         }
     }
