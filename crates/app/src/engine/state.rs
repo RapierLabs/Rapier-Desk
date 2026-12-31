@@ -74,6 +74,74 @@ pub fn order_status_from_ctp(status: CtpOrderStatus) -> OrderStatus {
     }
 }
 
+/// Unique key for an order across multiple CTP sessions on the same trading day.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OrderKey {
+    SessionRef {
+        front_id: i32,
+        session_id: i32,
+        order_ref: String,
+    },
+    ExchangeSysId {
+        exchange: String,
+        order_sys_id: String,
+    },
+}
+
+/// Build the canonical [`OrderKey`] for a CTP order, avoiding collisions when different
+/// sessions reuse the same `order_ref` (e.g. `"1"`).
+pub fn make_order_key(
+    front_id: i32,
+    session_id: i32,
+    order_ref: &str,
+    exchange: &str,
+    order_sys_id: Option<&str>,
+) -> OrderKey {
+    let trimmed_ref = order_ref.trim();
+    if front_id != 0 || session_id != 0 || !trimmed_ref.is_empty() {
+        OrderKey::SessionRef {
+            front_id,
+            session_id,
+            order_ref: trimmed_ref.to_owned(),
+        }
+    } else if let Some(sys_id) = order_sys_id.map(str::trim).filter(|s| !s.is_empty()) {
+        OrderKey::ExchangeSysId {
+            exchange: exchange.to_owned(),
+            order_sys_id: sys_id.to_owned(),
+        }
+    } else {
+        OrderKey::SessionRef {
+            front_id,
+            session_id,
+            order_ref: String::new(),
+        }
+    }
+}
+
+/// Session-aware chronological sort key for Chinese futures trading days:
+/// evening night session (`>= 18:00:00`) -> post-midnight (`< 06:00:00`) -> day session (`06:00:00..18:00:00`).
+pub fn session_time_sort_key(time_hms: &str) -> (u8, &str) {
+    let t = time_hms.trim();
+    if t.is_empty() {
+        (0, "")
+    } else if t >= "18:00:00" {
+        (1, t)
+    } else if t < "06:00:00" {
+        (2, t)
+    } else {
+        (3, t)
+    }
+}
+
+fn id_sort_key(id: &str) -> (u8, u64, &str) {
+    let trimmed = id.trim();
+    if let Ok(num) = trimmed.parse::<u64>() {
+        (1, num, "")
+    } else {
+        (0, 0, trimmed)
+    }
+}
+
 /// Authoritative local state maintained exclusively on the Engine Thread.
 pub struct EngineState {
     pub seq: u64,
@@ -90,8 +158,8 @@ pub struct EngineState {
     pub quotes: Vec<QuoteRow>,
     pub intraday_series: HashMap<String, IntradaySeries>,
     pub active_chart_instrument: Option<String>,
-    pub orders_by_ref: BTreeMap<String, Order>,
-    pub trades_by_id: BTreeMap<String, Trade>,
+    pub orders: BTreeMap<OrderKey, Order>,
+    pub trades: BTreeMap<(String, String, u8), Trade>,
     pub position_summaries: BTreeMap<(String, u8), PositionSummary>,
     pub position_details: Vec<PositionDetail>,
     pub order_ref_gen: OrderRefGenerator,
@@ -124,8 +192,8 @@ impl EngineState {
             quotes: Vec::new(),
             intraday_series: HashMap::new(),
             active_chart_instrument: None,
-            orders_by_ref: BTreeMap::new(),
-            trades_by_id: BTreeMap::new(),
+            orders: BTreeMap::new(),
+            trades: BTreeMap::new(),
             position_summaries: BTreeMap::new(),
             position_details: Vec::new(),
             order_ref_gen: OrderRefGenerator::new(100000),
@@ -148,8 +216,8 @@ impl EngineState {
         self.quotes.clear();
         self.intraday_series.clear();
         self.active_chart_instrument = None;
-        self.orders_by_ref.clear();
-        self.trades_by_id.clear();
+        self.orders.clear();
+        self.trades.clear();
         self.position_summaries.clear();
         self.position_details.clear();
         self.account_baseline = AccountSnapshot::default();
@@ -181,7 +249,11 @@ impl EngineState {
             .and_then(|&idx| self.quotes.get(idx))
     }
 
-    pub fn position_summary(&self, instrument_id: &str, dir: Direction) -> Option<&PositionSummary> {
+    pub fn position_summary(
+        &self,
+        instrument_id: &str,
+        dir: Direction,
+    ) -> Option<&PositionSummary> {
         let dir_key = if dir == Direction::Buy { 0 } else { 1 };
         self.position_summaries
             .get(&(instrument_id.to_owned(), dir_key))
@@ -273,16 +345,13 @@ impl EngineState {
             };
 
         let series_id = tick.instrument_id.clone();
-        let needs_reseed = self
-            .intraday_series
-            .get(&series_id)
-            .is_some_and(|s| {
-                is_valid_market_price(tick.last_price)
-                    && s.bars_1m
-                        .last()
-                        .is_some_and(|b| (b.close - tick.last_price).abs() > price_tick * 30.0)
-                    && s.last_tick_is_unhydrated()
-            });
+        let needs_reseed = self.intraday_series.get(&series_id).is_some_and(|s| {
+            is_valid_market_price(tick.last_price)
+                && s.bars_1m
+                    .last()
+                    .is_some_and(|b| (b.close - tick.last_price).abs() > price_tick * 30.0)
+                && s.last_tick_is_unhydrated()
+        });
         if needs_reseed || !self.intraday_series.contains_key(&series_id) {
             let seeded = IntradaySeries::seed_intraday_sample(
                 &series_id,
@@ -299,19 +368,18 @@ impl EngineState {
 
         if let Some(&idx) = self.quote_index.get(&md.instrument_id) {
             let prev_last = self.quotes[idx].tick.last_price;
-            let flash = if is_valid_market_price(tick.last_price)
-                && is_valid_market_price(prev_last)
-            {
-                if tick.last_price > prev_last + 1e-9 {
-                    TickFlash::Up
-                } else if tick.last_price < prev_last - 1e-9 {
-                    TickFlash::Down
+            let flash =
+                if is_valid_market_price(tick.last_price) && is_valid_market_price(prev_last) {
+                    if tick.last_price > prev_last + 1e-9 {
+                        TickFlash::Up
+                    } else if tick.last_price < prev_last - 1e-9 {
+                        TickFlash::Down
+                    } else {
+                        TickFlash::None
+                    }
                 } else {
                     TickFlash::None
-                }
-            } else {
-                TickFlash::None
-            };
+                };
             self.quotes[idx] = QuoteRow {
                 instrument_id: md.instrument_id,
                 name,
@@ -444,7 +512,9 @@ impl EngineState {
     }
 
     pub fn ingest_position(&mut self, pos: InvestorPositionInfo) {
-        if pos.position <= 0 && pos.today_position <= 0 && pos.yd_position <= 0 {
+        // In SFIT CTP, `yd_position` is the static start-of-day yesterday position and does NOT
+        // drop to 0 after closing yesterday lots intraday; `position` is the authoritative remaining volume.
+        if pos.position <= 0 {
             return;
         }
         let direction = match pos.posi_direction {
@@ -498,11 +568,16 @@ impl EngineState {
         entry.total_volume = new_vol;
         match pos.position_date {
             CtpPositionDate::Today => {
-                entry.today_volume += pos.today_position.max(pos.position);
-                entry.today_frozen += frozen_total;
+                let today_add = pos.today_position.clamp(0, pos.position);
+                let yd_add = pos.position - today_add;
+                entry.today_volume += today_add;
+                entry.yesterday_volume += yd_add;
+                if yd_add == 0 {
+                    entry.today_frozen += frozen_total;
+                }
             }
             CtpPositionDate::History => {
-                entry.yesterday_volume += pos.yd_position.max(pos.position);
+                entry.yesterday_volume += pos.position;
                 entry.yesterday_frozen += frozen_total;
             }
         }
@@ -545,18 +620,38 @@ impl EngineState {
             .map(|i| i.price_tick)
             .unwrap_or(1.0);
         let ticks = PriceTicks::from_price(o.limit_price, price_tick);
-        let sys_id = if o.order_sys_id.trim().is_empty() {
-            None
-        } else {
-            Some(o.order_sys_id)
+        let exchange = Exchange::from_code(&o.exchange_id);
+        let trimmed_ref = o.order_ref.trim().to_owned();
+        let sys_id = {
+            let s = o.order_sys_id.trim();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_owned())
+            }
         };
+        let key = make_order_key(
+            o.front_id,
+            o.session_id,
+            &trimmed_ref,
+            exchange.as_code(),
+            sys_id.as_deref(),
+        );
+        if let Some(sid) = sys_id.as_deref() {
+            let exch = exchange.as_code();
+            self.orders.retain(|k, existing| {
+                k == &key
+                    || !(existing.exchange.as_code() == exch
+                        && existing.order_sys_id.as_deref() == Some(sid))
+            });
+        }
         let order = Order {
-            order_ref: o.order_ref.clone(),
+            order_ref: trimmed_ref,
             front_id: o.front_id,
             session_id: o.session_id,
             order_sys_id: sys_id,
             instrument_id: o.instrument_id.clone(),
-            exchange: Exchange::from_code(&o.exchange_id),
+            exchange,
             direction: dir_from_ctp(o.direction),
             offset: offset_from_ctp(o.offset_flag),
             limit_price_ticks: ticks,
@@ -569,7 +664,7 @@ impl EngineState {
             trading_day: o.trading_day,
         };
         self.pending_guard.complete(&o.instrument_id);
-        self.orders_by_ref.insert(o.order_ref, order);
+        self.orders.insert(key, order);
         self.dirty = true;
     }
 
@@ -579,13 +674,23 @@ impl EngineState {
             .get(&t.instrument_id)
             .map(|i| i.price_tick)
             .unwrap_or(1.0);
+        let exchange = Exchange::from_code(&t.exchange_id);
+        let direction = dir_from_ctp(t.direction);
+        let dir_key = if direction == Direction::Buy { 0 } else { 1 };
+        let trimmed_trade_id = t.trade_id.trim().to_owned();
+        let trimmed_order_ref = t.order_ref.trim().to_owned();
+        let key = (
+            exchange.as_code().to_owned(),
+            trimmed_trade_id.clone(),
+            dir_key,
+        );
         let trade = Trade {
-            trade_id: t.trade_id.clone(),
-            order_ref: t.order_ref,
+            trade_id: trimmed_trade_id,
+            order_ref: trimmed_order_ref,
             order_sys_id: t.order_sys_id,
             instrument_id: t.instrument_id,
-            exchange: Exchange::from_code(&t.exchange_id),
-            direction: dir_from_ctp(t.direction),
+            exchange,
+            direction,
             offset: offset_from_ctp(t.offset_flag),
             price_ticks: PriceTicks::from_price(t.price, price_tick),
             price: t.price,
@@ -594,7 +699,7 @@ impl EngineState {
             trade_time: t.trade_time,
             trading_day: t.trading_day,
         };
-        self.trades_by_id.insert(t.trade_id, trade);
+        self.trades.insert(key, trade);
         self.dirty = true;
     }
 
@@ -626,7 +731,8 @@ impl EngineState {
                 price_tick,
                 mult,
             );
-            self.intraday_series.insert(instrument_id.to_owned(), sample);
+            self.intraday_series
+                .insert(instrument_id.to_owned(), sample);
         }
         self.dirty = true;
     }
@@ -634,8 +740,22 @@ impl EngineState {
     pub fn build_snapshot(&mut self) -> UiSnapshot {
         self.seq += 1;
 
-        let mut all_orders: Vec<Order> = self.orders_by_ref.values().cloned().collect();
-        all_orders.reverse();
+        let mut all_orders: Vec<Order> = self.orders.values().cloned().collect();
+        all_orders.sort_by(|a, b| {
+            let ka = (
+                a.trading_day.as_str(),
+                session_time_sort_key(&a.insert_time),
+                id_sort_key(a.order_sys_id.as_deref().unwrap_or("")),
+                id_sort_key(&a.order_ref),
+            );
+            let kb = (
+                b.trading_day.as_str(),
+                session_time_sort_key(&b.insert_time),
+                id_sort_key(b.order_sys_id.as_deref().unwrap_or("")),
+                id_sort_key(&b.order_ref),
+            );
+            kb.cmp(&ka)
+        });
 
         let active_orders: Vec<Order> = all_orders
             .iter()
@@ -643,11 +763,41 @@ impl EngineState {
             .cloned()
             .collect();
 
-        let mut trades: Vec<Trade> = self.trades_by_id.values().cloned().collect();
-        trades.reverse();
+        let mut trades: Vec<Trade> = self.trades.values().cloned().collect();
+        trades.sort_by(|a, b| {
+            let ka = (
+                a.trading_day.as_str(),
+                session_time_sort_key(&a.trade_time),
+                id_sort_key(&a.trade_id),
+            );
+            let kb = (
+                b.trading_day.as_str(),
+                session_time_sort_key(&b.trade_time),
+                id_sort_key(&b.trade_id),
+            );
+            kb.cmp(&ka)
+        });
 
-        let position_summaries: Vec<PositionSummary> =
-            self.position_summaries.values().cloned().collect();
+        let mut position_details = self.position_details.clone();
+        position_details.sort_by(|a, b| {
+            (
+                a.instrument_id.as_str(),
+                a.open_date.as_str(),
+                id_sort_key(&a.trade_id),
+            )
+                .cmp(&(
+                    b.instrument_id.as_str(),
+                    b.open_date.as_str(),
+                    id_sort_key(&b.trade_id),
+                ))
+        });
+
+        let position_summaries: Vec<PositionSummary> = self
+            .position_summaries
+            .values()
+            .filter(|p| p.total_volume > 0)
+            .cloned()
+            .collect();
 
         // Update floating PnL dynamically from live ticks if account snapshot is present.
         let mut live_pos_profit = 0.0;
@@ -708,7 +858,7 @@ impl EngineState {
             all_orders,
             trades,
             position_summaries: summaries_with_live_pnl,
-            position_details: self.position_details.clone(),
+            position_details,
             active_chart,
             last_processed_client_token: self.last_processed_client_token,
             pending_instruments,

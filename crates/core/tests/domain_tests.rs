@@ -159,9 +159,13 @@ fn shanghai_timezone_and_trading_day_separation() {
 
     // Night session detection
     assert!(is_night_session(NaiveTime::from_hms_opt(21, 0, 0).unwrap()));
-    assert!(is_night_session(NaiveTime::from_hms_opt(2, 29, 59).unwrap()));
+    assert!(is_night_session(
+        NaiveTime::from_hms_opt(2, 29, 59).unwrap()
+    ));
     assert!(!is_night_session(NaiveTime::from_hms_opt(9, 0, 0).unwrap()));
-    assert!(!is_night_session(NaiveTime::from_hms_opt(15, 0, 0).unwrap()));
+    assert!(!is_night_session(
+        NaiveTime::from_hms_opt(15, 0, 0).unwrap()
+    ));
 
     // Today vs Yesterday position check uses TradingDay, never calendar date
     assert!(is_today_position("20260413", "20260413"));
@@ -312,13 +316,7 @@ fn position_summary_detail_and_account_pnl_delta() {
     };
 
     // Long 10 lots * 10 multiplier, price moves +5.0 -> +500.0 PnL delta
-    let delta = AccountSnapshot::compute_position_pnl_delta(
-        Direction::Buy,
-        10,
-        10,
-        3505.0,
-        3510.0,
-    );
+    let delta = AccountSnapshot::compute_position_pnl_delta(Direction::Buy, 10, 10, 3505.0, 3510.0);
     assert!((delta - 500.0).abs() < 1e-9);
 
     let updated = account.with_floating_pnl_delta(delta);
@@ -329,13 +327,8 @@ fn position_summary_detail_and_account_pnl_delta() {
     assert!((account.dynamic_equity - 502_500.0).abs() < 1e-9);
 
     // Short position moving up loses money
-    let short_delta = AccountSnapshot::compute_position_pnl_delta(
-        Direction::Sell,
-        2,
-        10,
-        3500.0,
-        3510.0,
-    );
+    let short_delta =
+        AccountSnapshot::compute_position_pnl_delta(Direction::Sell, 2, 10, 3500.0, 3510.0);
     assert!((short_delta - (-200.0)).abs() < 1e-9);
 }
 
@@ -732,10 +725,7 @@ fn parses_q7_brokers_xml_schema_and_normalizes_addresses() {
     assert_eq!(b.servers[0].name, "电信1");
     assert_eq!(
         b.servers[0].trading_fronts,
-        vec![
-            "tcp://180.168.146.187:10201",
-            "tcp://180.168.146.187:10202"
-        ]
+        vec!["tcp://180.168.146.187:10201", "tcp://180.168.146.187:10202"]
     );
     assert_eq!(
         b.servers[0].market_data_fronts,
@@ -769,16 +759,10 @@ fn cross_platform_app_data_dir_paths() {
     );
 
     let linux = resolve_platform_app_data_dir(PlatformKind::Linux, Path::new("/home/alice"));
-    assert_eq!(
-        linux,
-        Path::new("/home/alice/.local/share/Rapier Desk")
-    );
+    assert_eq!(linux, Path::new("/home/alice/.local/share/Rapier Desk"));
 
     let win = resolve_platform_app_data_dir(PlatformKind::Windows, Path::new("C:/Users/alice"));
-    assert_eq!(
-        win,
-        Path::new("C:/Users/alice/AppData/Roaming/Rapier Desk")
-    );
+    assert_eq!(win, Path::new("C:/Users/alice/AppData/Roaming/Rapier Desk"));
 
     // Host OS default app data dir resolves and ends with APP_DIR_NAME
     let host_dir = default_app_data_dir().unwrap();
@@ -806,6 +790,7 @@ fn config_store_roundtrip_toml_and_json() {
         auto_offset_priority: AutoOffsetPriority::CloseTodayFirst,
         confirm_order_entry: true,
         confirm_quick_actions: true,
+        close_to_background: false,
         last_broker_id: Some("9999".to_owned()),
         last_server_name: Some("电信1".to_owned()),
         brokers_xml_path: Some(dir.path().join("brokers.xml")),
@@ -898,7 +883,6 @@ ui_refresh_interval_ms = 16
     assert_eq!(parsed_json.default_order_volume, 5);
 }
 
-
 #[test]
 fn parses_gb2312_encoded_brokers_xml_bytes() {
     let xml_utf8 = r#"<?xml version="1.0" encoding="GB2312" ?>
@@ -925,7 +909,6 @@ fn parses_gb2312_encoded_brokers_xml_bytes() {
         "tcp://101.226.249.90:33205"
     );
 }
-
 
 #[test]
 fn intraday_series_aggregates_ticks_resamples_and_computes_sma() {
@@ -981,10 +964,14 @@ fn intraday_series_aggregates_ticks_resamples_and_computes_sma() {
     assert!(sma3[0].is_none() && sma3[1].is_none());
     assert!((sma3[2].unwrap() - (3460.0 + 3455.0 + 3470.0) / 3.0).abs() < 1e-9);
 
-    let sample = rapier_core::IntradaySeries::seed_intraday_sample("rb2510", 3452.0, 3450.0, 1.0, 10);
+    let sample =
+        rapier_core::IntradaySeries::seed_intraday_sample("rb2510", 3452.0, 3450.0, 1.0, 10);
     assert_eq!(sample.bars_1m.len(), 210);
     assert_eq!(sample.timeshare.len(), 210);
-    assert_eq!(sample.bars_for_period(rapier_core::ChartPeriod::Min5).len(), 42);
+    assert_eq!(
+        sample.bars_for_period(rapier_core::ChartPeriod::Min5).len(),
+        42
+    );
 }
 
 // ============================================================================
@@ -1068,6 +1055,7 @@ default_order_volume = 1
 "#;
     let parsed = AppConfig::from_str_format(legacy_toml, ConfigFormat::Toml).unwrap();
     assert!(parsed.remember_credentials);
+    assert!(parsed.close_to_background);
 
     let serialized = parsed.to_string_format(ConfigFormat::Toml).unwrap();
     assert!(serialized.contains("remember_credentials = true"));

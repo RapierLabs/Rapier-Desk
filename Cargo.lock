@@ -5967,7 +5967,7 @@ checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
 
 [[package]]
 name = "rapier-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -5984,7 +5984,7 @@ dependencies = [
 
 [[package]]
 name = "rapier-ctp-bridge"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "crossbeam-channel",
@@ -5996,7 +5996,7 @@ dependencies = [
 
 [[package]]
 name = "rapier-desk"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crossbeam-channel",
  "gpui",

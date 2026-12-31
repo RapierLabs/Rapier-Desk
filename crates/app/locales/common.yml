@@ -115,3 +115,13 @@ common.order_status.rejected:
 common.order_status.unknown:
   zh-CN: "未知"
   en: "Unknown"
+
+common.menu.show_window:
+  zh-CN: "显示主窗口"
+  en: "Show Window"
+common.menu.hide_window:
+  zh-CN: "隐藏到后台"
+  en: "Hide to Background"
+common.menu.quit:
+  zh-CN: "退出 Rapier Desk"
+  en: "Quit Rapier Desk"

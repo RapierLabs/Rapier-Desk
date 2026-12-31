@@ -15,11 +15,12 @@ pub struct LogGuard {
 /// Initialize asynchronous structured logging via `tracing` + `tracing-appender`.
 /// Writes daily-rotated logs to `<app_data_dir>/logs/rapier-desk.log` as well as stderr.
 pub fn init_logging() -> LogGuard {
-    let base_dir = default_app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("rapier-desk"));
+    let base_dir =
+        default_app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("rapier-desk"));
     let log_dir = base_dir.join("logs");
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("rapier_desk=info,rapier_core=info,rapier_ctp_bridge=info,warn"));
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        EnvFilter::new("rapier_desk=info,rapier_core=info,rapier_ctp_bridge=info,warn")
+    });
 
     let stderr_layer = tracing_subscriber::fmt::layer()
         .with_target(true)

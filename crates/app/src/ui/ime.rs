@@ -150,7 +150,9 @@ mod tests {
     #[test]
     fn password_validator_accepts_printable_ascii_only() {
         assert!(is_valid_password_input(""));
-        assert!(is_valid_password_input("abcXYZ123!@#$%^&*()_+-=[]{}|;':,.<>/?~` "));
+        assert!(is_valid_password_input(
+            "abcXYZ123!@#$%^&*()_+-=[]{}|;':,.<>/?~` "
+        ));
         assert!(!is_valid_password_input("中文"));
         assert!(!is_valid_password_input("pass中文123"));
         assert!(!is_valid_password_input("pass！"));

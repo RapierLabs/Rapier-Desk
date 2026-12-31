@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <!-- Diagonal Rapier silhouette at -45 deg for macOS menu bar template icon (18x18pt @2x) -->
+  <g transform="translate(18.4 17.6) rotate(-45)" fill="#000000">
+    <!-- Tapered blade -->
+    <path d="M -4.0 -2.3 L 11.4 -1.25 L 20.4 0 L 11.4 1.25 L -4.0 2.3 Z"/>
+
+    <!-- Crescent cup-hilt shell -->
+    <path d="M -6.4 -7.2 C -1.2 -5.5, 0.4 -2.6, 0.4 0 C 0.4 2.6, -1.2 5.5, -6.4 7.2 C -5.0 4.2, -4.4 2.0, -4.4 0 C -4.4 -2.0, -5.0 -4.2, -6.4 -7.2 Z"/>
+
+    <!-- S-quillon crossguard -->
+    <path d="M -7.6 -10.4 C -5.2 -9.0, -5.0 -3.4, -6.4 0 C -7.8 3.4, -7.5 9.0, -5.2 10.4"
+          fill="none" stroke="#000000" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="-7.8" cy="-10.6" r="1.6"/>
+    <circle cx="-5.0" cy="10.6" r="1.6"/>
+
+    <!-- Knuckle-bow (D-guard arc) -->
+    <path d="M -5.6 9.5 C -8.3 10.6, -12.4 9.9, -14.5 7.0 C -15.8 4.9, -16.2 2.9, -16.3 1.1"
+          fill="none" stroke="#000000" stroke-width="1.75" stroke-linecap="round"/>
+
+    <!-- Wrapped grip -->
+    <rect x="-16.2" y="-1.7" width="9.6" height="3.4" rx="1.0"/>
+
+    <!-- Pommel collar + diamond pommel -->
+    <rect x="-17.0" y="-2.3" width="1.5" height="4.6" rx="0.5"/>
+    <polygon points="-16.8,-1.7 -18.7,-2.7 -20.5,0 -18.7,2.7 -16.8,1.7"/>
+  </g>
+</svg>

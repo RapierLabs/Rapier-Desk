@@ -824,10 +824,9 @@ unsafe extern "C" fn cb_trader_rsp_password_update(
             (String::new(), String::new())
         } else {
             let d = unsafe { &*data };
-            (
-                unsafe { cstr_ptr_to_utf8(d.broker_id) },
-                unsafe { cstr_ptr_to_utf8(d.user_id) },
-            )
+            (unsafe { cstr_ptr_to_utf8(d.broker_id) }, unsafe {
+                cstr_ptr_to_utf8(d.user_id)
+            })
         };
         ctx.try_emit(CtpEvent::RspPasswordUpdate {
             broker_id,

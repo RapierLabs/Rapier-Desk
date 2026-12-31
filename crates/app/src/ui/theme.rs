@@ -157,11 +157,7 @@ impl ThemePalette {
     }
 
     pub fn for_mode(is_dark: bool) -> Self {
-        if is_dark {
-            Self::dark()
-        } else {
-            Self::light()
-        }
+        if is_dark { Self::dark() } else { Self::light() }
     }
 
     pub fn price_color(&self, delta: f64) -> Rgba {

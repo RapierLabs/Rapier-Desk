@@ -220,7 +220,7 @@ impl Default for CtpConnectionConfig {
             flow_path: String::new(),
             is_production_mode: true,
             resume_type: CtpResumeType::Quick,
-            event_channel_capacity: 8192,
+            event_channel_capacity: 65536,
             query_rate_per_sec: 1.0,
         }
     }

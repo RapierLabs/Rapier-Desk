@@ -57,7 +57,9 @@ mod tests {
     #[test]
     fn decodes_gbk_chinese_instrument_name() {
         // "螺纹钢2510" in GB18030: 螺(C2DD) 纹(CEC6) 钢(B8D6) 2510
-        let raw = [0xC2, 0xDD, 0xCE, 0xC6, 0xB8, 0xD6, b'2', b'5', b'1', b'0', 0x00];
+        let raw = [
+            0xC2, 0xDD, 0xCE, 0xC6, 0xB8, 0xD6, b'2', b'5', b'1', b'0', 0x00,
+        ];
         assert_eq!(gbk_bytes_to_utf8(&raw), "螺纹钢2510");
     }
 

@@ -23,7 +23,9 @@ pub fn is_valid_market_price(price: f64) -> bool {
 ///
 /// Always prefer `PriceTicks` over raw `f64` for order prices, tick arithmetic,
 /// and price equality comparisons.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct PriceTicks(pub i64);
 
 impl PriceTicks {

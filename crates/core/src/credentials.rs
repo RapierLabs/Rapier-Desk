@@ -99,8 +99,9 @@ impl CredentialStore for KeyringCredentialStore {
         let entry = self.entry(broker_id)?;
         match entry.get_password() {
             Ok(raw) => {
-                let creds: SavedCredentials = serde_json::from_str(&raw)
-                    .map_err(|e| CoreError::CredentialStore(format!("corrupt keychain entry: {e}")))?;
+                let creds: SavedCredentials = serde_json::from_str(&raw).map_err(|e| {
+                    CoreError::CredentialStore(format!("corrupt keychain entry: {e}"))
+                })?;
                 Ok(Some(creds))
             }
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -114,8 +115,9 @@ impl CredentialStore for KeyringCredentialStore {
                 "broker_id must not be empty".to_owned(),
             ));
         }
-        let payload = serde_json::to_string(creds)
-            .map_err(|e| CoreError::CredentialStore(format!("serialize credentials failed: {e}")))?;
+        let payload = serde_json::to_string(creds).map_err(|e| {
+            CoreError::CredentialStore(format!("serialize credentials failed: {e}"))
+        })?;
         let entry = self.entry(broker_id)?;
         entry
             .set_password(&payload)

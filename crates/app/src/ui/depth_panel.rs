@@ -137,46 +137,38 @@ pub fn render_depth_panel(
 
     let spread = (q.ask_price(0) - q.bid_price(0)).max(0.0);
     let last_color = theme.price_color(q.change);
-    let mid_strip = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(23.0))
-        .px(px(10.0))
-        .bg(theme.bg_panel_alt)
-        .border_y_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(last_color)
-                        .child(format_price(q.last_price(), q.price_tick)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(last_color)
-                        .child(format!("{:+.2}%", q.change_pct)),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child(
-                    t!(
-                        "depth.spread",
-                        spread = format_price(spread, q.price_tick)
+    let mid_strip =
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(23.0))
+            .px(px(10.0))
+            .bg(theme.bg_panel_alt)
+            .border_y_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(last_color)
+                            .child(format_price(q.last_price(), q.price_tick)),
                     )
-                    .into_owned(),
-                ),
-        );
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(last_color)
+                            .child(format!("{:+.2}%", q.change_pct)),
+                    ),
+            )
+            .child(div().text_xs().text_color(theme.text_muted).child(
+                t!("depth.spread", spread = format_price(spread, q.price_tick)).into_owned(),
+            ));
 
     let mut bids = div().flex().flex_col();
     for lvl in 0..5 {

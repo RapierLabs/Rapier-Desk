@@ -6,15 +6,77 @@ mod login;
 mod order_ticket;
 mod quote_board;
 mod theme;
+mod tray;
 mod workspace;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Pixels, Point,
-    SharedString, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable as _, Global, KeyBinding, KeyDownEvent,
+    Menu, MenuItem, Pixels, Point, SharedString, Subscription, Window, WindowBounds, WindowOptions,
+    div, prelude::*, px, size,
 };
+
+gpui_kit::actions!(rapier_desk, [ShowWindow, HideWindow, QuitApp]);
+
+struct AllowQuit(Arc<AtomicBool>);
+impl Global for AllowQuit {}
+
+struct CloseToBackground(bool);
+impl Global for CloseToBackground {}
+
+struct TrayGlobal(tray::StatusBarTray);
+impl Global for TrayGlobal {}
+
+fn restore_main_window(cx: &mut App) {
+    cx.activate(true);
+    let windows = cx.windows();
+    for handle in windows {
+        let _ = handle.update(cx, |_, window, _| {
+            window.activate_window();
+        });
+    }
+}
+
+fn hide_to_background(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    cx.hide();
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let windows = cx.windows();
+        for handle in windows {
+            let _ = handle.update(cx, |_, window, _| {
+                window.minimize_window();
+            });
+        }
+    }
+}
+
+fn should_allow_close(cx: &App) -> bool {
+    cx.try_global::<AllowQuit>()
+        .is_some_and(|q| q.0.load(Ordering::SeqCst))
+        || !cx.try_global::<CloseToBackground>().is_some_and(|c| c.0)
+}
+
+fn sync_app_menus(cx: &mut App) {
+    cx.set_menus(vec![Menu::new("Rapier Desk").items(vec![
+        MenuItem::action(t!("common.menu.show_window").into_owned(), ShowWindow),
+        MenuItem::action(t!("common.menu.hide_window").into_owned(), HideWindow),
+        MenuItem::separator(),
+        MenuItem::action(t!("common.menu.quit").into_owned(), QuitApp),
+    ])]);
+    cx.set_dock_menu(vec![MenuItem::action(
+        t!("common.menu.show_window").into_owned(),
+        ShowWindow,
+    )]);
+    if let Some(tray) = cx.try_global::<TrayGlobal>() {
+        tray.0.update_locale();
+    }
+}
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
@@ -236,6 +298,7 @@ impl RapierDeskApp {
         let default_xml_path = config
             .brokers_xml_path
             .clone()
+            .filter(|p| p.is_file())
             .or_else(default_brokers_xml_path)
             .map(|p| p.display().to_string())
             .unwrap_or_default();
@@ -478,8 +541,7 @@ impl RapierDeskApp {
             && res.seq > self.last_applied_credentials_seq
         {
             self.last_applied_credentials_seq = res.seq;
-            self.pending_credentials_fill =
-                Some((res.broker_id.clone(), res.credentials.clone()));
+            self.pending_credentials_fill = Some((res.broker_id.clone(), res.credentials.clone()));
         }
 
         if brokers_changed {
@@ -506,9 +568,7 @@ impl RapierDeskApp {
             self.servers_dirty = false;
             let broker = self.selected_broker();
             let options = build_server_options(&broker.servers);
-            let sel_idx = self
-                .login_server_idx
-                .min(options.len().saturating_sub(1));
+            let sel_idx = self.login_server_idx.min(options.len().saturating_sub(1));
             self.login_server_idx = sel_idx;
             self.server_select.update(cx, |state, cx| {
                 state.set_items(SearchableVec::new(options), window, cx);
@@ -586,6 +646,7 @@ impl RapierDeskApp {
             LocalePreference::En => LocalePreference::ZhCn,
         };
         i18n::set_locale(self.config.locale);
+        sync_app_menus(cx);
         self.refresh_localized_inputs(window, cx);
         self.brokers_dirty = true;
         self.servers_dirty = true;
@@ -607,11 +668,7 @@ impl RapierDeskApp {
             s.set_placeholder(t!("login.app_id_placeholder").into_owned(), window, cx);
         });
         self.brokers_xml_input.update(cx, |s, cx| {
-            s.set_placeholder(
-                t!("login.brokers_xml_placeholder").into_owned(),
-                window,
-                cx,
-            );
+            s.set_placeholder(t!("login.brokers_xml_placeholder").into_owned(), window, cx);
         });
         self.new_password_input.update(cx, |s, cx| {
             s.set_placeholder(
@@ -833,7 +890,12 @@ impl RapierDeskApp {
         }
     }
 
-    fn handle_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.snapshot.phase.is_ready() {
             return;
         }
@@ -919,10 +981,16 @@ impl Render for RapierDeskApp {
             SessionPhase::Disconnected
             | SessionPhase::Connecting
             | SessionPhase::Authenticating
-            | SessionPhase::LoggingIn => self.password_input.read(cx).focus_handle(cx).is_focused(window),
-            SessionPhase::PasswordChangeRequired { .. } => {
-                self.new_password_input.read(cx).focus_handle(cx).is_focused(window)
-            }
+            | SessionPhase::LoggingIn => self
+                .password_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            SessionPhase::PasswordChangeRequired { .. } => self
+                .new_password_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
             SessionPhase::SettlementPending { .. } | SessionPhase::Ready => false,
         };
         if self.password_ime_guard.is_active() && !any_password_focused {
@@ -959,52 +1027,112 @@ pub fn run(
     auto_login_sim: bool,
     initial_chart: Option<ChartPeriod>,
 ) {
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx: &mut App| {
-            gpui_kit::init(cx);
-            i18n::set_locale(config.locale);
-            Theme::set_preference(config.theme_mode);
-            KitTheme::change(Theme::kit_mode(config.theme_mode), None, cx);
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    app.on_reopen(|cx| {
+        restore_main_window(cx);
+    });
+    app.run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        i18n::set_locale(config.locale);
+        Theme::set_preference(config.theme_mode);
+        KitTheme::change(Theme::kit_mode(config.theme_mode), None, cx);
 
-            cx.on_window_closed(|cx, _window_id| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
+        let allow_quit = Arc::new(AtomicBool::new(false));
+        cx.set_global(AllowQuit(allow_quit.clone()));
+        cx.set_global(CloseToBackground(config.close_to_background));
+        cx.set_global(TrayGlobal(tray::StatusBarTray::new(
+            cmd_tx.clone(),
+            allow_quit.clone(),
+        )));
 
-            let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
-            let cmd_tx_win = cmd_tx.clone();
-            let open_task = gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| {
-                    cx.new(|cx| {
-                        RapierDeskApp::new(
-                            cmd_tx_win,
-                            snap_rx,
-                            config,
-                            auto_login_sim,
-                            initial_chart,
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            );
-            cx.spawn(async move |cx| {
-                if let Err(err) = open_task.await {
-                    tracing::error!(error = %err, "Failed to open main GPUI window");
-                    return;
-                }
-                cx.update(|cx| cx.activate(true));
-            })
-            .detach();
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", QuitApp, None),
+            KeyBinding::new("cmd-h", HideWindow, None),
+        ]);
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([KeyBinding::new("ctrl-q", QuitApp, None)]);
+
+        cx.on_action(|_: &ShowWindow, cx| {
+            restore_main_window(cx);
         });
+        cx.on_action(|_: &HideWindow, cx| {
+            hide_to_background(cx);
+        });
+        let cmd_tx_action_quit = cmd_tx.clone();
+        cx.on_action(move |_: &QuitApp, cx| {
+            if let Some(q) = cx.try_global::<AllowQuit>() {
+                q.0.store(true, Ordering::SeqCst);
+            }
+            let _ = cmd_tx_action_quit.try_send(EngineCommand::Shutdown);
+            cx.quit();
+        });
+
+        sync_app_menus(cx);
+
+        let cmd_tx_app_quit = cmd_tx.clone();
+        cx.on_app_quit(move |cx| {
+            if let Some(tray) = cx.try_global::<TrayGlobal>() {
+                tray.0.remove();
+            }
+            let _ = cmd_tx_app_quit.try_send(EngineCommand::Shutdown);
+            async {}
+        })
+        .detach();
+
+        cx.on_window_closed(|cx, _window_id| {
+            if cx.windows().is_empty() && should_allow_close(cx) {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        let bounds = Bounds::centered(None, size(px(1420.0), px(880.0)), cx);
+        let cmd_tx_win = cmd_tx.clone();
+        let open_task = gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                window.on_window_should_close(cx, |window, cx| {
+                    if should_allow_close(cx) {
+                        return true;
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = window;
+                        cx.hide();
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        window.minimize_window();
+                    }
+                    false
+                });
+                cx.new(|cx| {
+                    RapierDeskApp::new(
+                        cmd_tx_win,
+                        snap_rx,
+                        config,
+                        auto_login_sim,
+                        initial_chart,
+                        window,
+                        cx,
+                    )
+                })
+            },
+        );
+        cx.spawn(async move |cx| {
+            if let Err(err) = open_task.await {
+                tracing::error!(error = %err, "Failed to open main GPUI window");
+                return;
+            }
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
+    });
 }
 
 /// Render a full-window GPU screenshot via GPUI's headless renderer (macOS Metal / Linux wgpu).

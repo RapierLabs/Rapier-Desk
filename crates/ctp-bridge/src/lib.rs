@@ -65,7 +65,10 @@ mod tests {
             !versions.trader.is_empty(),
             "trader API version should not be empty"
         );
-        assert!(!versions.md.is_empty(), "md API version should not be empty");
+        assert!(
+            !versions.md.is_empty(),
+            "md API version should not be empty"
+        );
     }
 
     #[test]
@@ -126,15 +129,26 @@ mod tests {
         .unwrap();
 
         let evs = drain_events(&gw);
-        assert!(evs
-            .iter()
-            .any(|e| matches!(e, CtpEvent::RspAuthenticate { error: None, .. })));
-        assert!(evs
-            .iter()
-            .any(|e| matches!(e, CtpEvent::RspTraderLogin { data: Some(_), error: None, .. })));
-        assert!(evs
-            .iter()
-            .any(|e| matches!(e, CtpEvent::RspMdLogin { data: Some(_), error: None, .. })));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, CtpEvent::RspAuthenticate { error: None, .. }))
+        );
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            CtpEvent::RspTraderLogin {
+                data: Some(_),
+                error: None,
+                ..
+            }
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            CtpEvent::RspMdLogin {
+                data: Some(_),
+                error: None,
+                ..
+            }
+        )));
 
         // 3. Order entry blocked until settlement is confirmed
         let buy_open = OrderInsertRequest {
@@ -162,9 +176,10 @@ mod tests {
             CtpEvent::RspQrySettlementInfo { content, is_last: true, error: None, .. }
             if content.contains("交易结算单")
         )));
-        assert!(evs
-            .iter()
-            .any(|e| matches!(e, CtpEvent::RspSettlementInfoConfirm { error: None, .. })));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, CtpEvent::RspSettlementInfoConfirm { error: None, .. }))
+        );
 
         // 5. Sync instruments
         gw.query_instruments(&QueryFilter::default()).unwrap();
@@ -400,9 +415,10 @@ mod tests {
         })
         .unwrap();
         let evs = drain_events(&gw);
-        assert!(evs
-            .iter()
-            .any(|e| matches!(e, CtpEvent::RspPasswordUpdate { error: Some(_), .. })));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, CtpEvent::RspPasswordUpdate { error: Some(_), .. }))
+        );
 
         // Correct old password succeeds and updates login credential
         gw.update_password(&PasswordUpdateRequest {
@@ -413,9 +429,10 @@ mod tests {
         })
         .unwrap();
         let evs = drain_events(&gw);
-        assert!(evs
-            .iter()
-            .any(|e| matches!(e, CtpEvent::RspPasswordUpdate { error: None, .. })));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, CtpEvent::RspPasswordUpdate { error: None, .. }))
+        );
 
         gw.login_trader(&LoginRequest {
             broker_id: "9999".into(),
@@ -425,9 +442,14 @@ mod tests {
         })
         .unwrap();
         let evs = drain_events(&gw);
-        assert!(evs
-            .iter()
-            .any(|e| matches!(e, CtpEvent::RspTraderLogin { data: Some(_), error: None, .. })));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            CtpEvent::RspTraderLogin {
+                data: Some(_),
+                error: None,
+                ..
+            }
+        )));
 
         // Subscribe then unsubscribe stops tick emission for that contract
         gw.subscribe_market_data(&["rb2510".into()]).unwrap();

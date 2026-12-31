@@ -501,11 +501,11 @@ impl CtpGateway for NativeCtpGateway {
             limit_price,
             volume_total_original: req.volume,
             time_condition,
-            volume_condition: b'1' as c_char,     // THOST_FTDC_VC_AV
+            volume_condition: b'1' as c_char, // THOST_FTDC_VC_AV
             min_volume: 1,
             contingent_condition: b'1' as c_char, // THOST_FTDC_CC_Immediately
             stop_price: 0.0,
-            force_close_reason: b'0' as c_char,   // THOST_FTDC_FCC_NotForceClose
+            force_close_reason: b'0' as c_char, // THOST_FTDC_FCC_NotForceClose
             is_auto_suspend: 0,
             user_force_close: 0,
             request_id: req_id,

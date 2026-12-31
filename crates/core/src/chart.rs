@@ -148,7 +148,9 @@ impl IntradaySeries {
         // Deterministic hash seed per instrument so each contract has a distinct realistic path.
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
         for b in instrument_id.bytes() {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(u64::from(b) + 1);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(u64::from(b) + 1);
         }
         let mut next_unit = || -> f64 {
             state = state

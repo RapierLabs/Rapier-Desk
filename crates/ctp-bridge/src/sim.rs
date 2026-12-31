@@ -177,8 +177,26 @@ impl SimState {
             ("i2509", "DCE", "铁矿石2509", "i", 100, 0.5, 0.12, 785.0),
             ("m2509", "DCE", "豆粕2509", "m", 10, 1.0, 0.08, 2980.0),
             ("MA509", "CZCE", "甲醇509", "MA", 10, 1.0, 0.09, 2510.0),
-            ("IF2506", "CFFEX", "沪深300股指2506", "IF", 300, 0.2, 0.12, 3920.0),
-            ("IC2506", "CFFEX", "中证500股指2506", "IC", 200, 0.2, 0.12, 5850.0),
+            (
+                "IF2506",
+                "CFFEX",
+                "沪深300股指2506",
+                "IF",
+                300,
+                0.2,
+                0.12,
+                3920.0,
+            ),
+            (
+                "IC2506",
+                "CFFEX",
+                "中证500股指2506",
+                "IC",
+                200,
+                0.2,
+                0.12,
+                5850.0,
+            ),
         ];
 
         for (id, exch, name, prod, mult, tick, margin, base) in specs {
@@ -284,7 +302,12 @@ impl SimState {
         let mut total = 0.0;
         for lot in &self.pos_lots {
             if let Some(inst) = self.instruments.get(&lot.instrument_id) {
-                total += self.margin_for(&lot.instrument_id, inst.last_price, lot.volume, lot.direction);
+                total += self.margin_for(
+                    &lot.instrument_id,
+                    inst.last_price,
+                    lot.volume,
+                    lot.direction,
+                );
             }
         }
         total
@@ -713,10 +736,9 @@ impl SimCtpGateway {
             }
             st.tick_step += 1;
             let step = st.tick_step;
-            let inst = st
-                .instruments
-                .get_mut(instrument_id)
-                .ok_or_else(|| BridgeError::InvalidInput(format!("unknown instrument {instrument_id}")))?;
+            let inst = st.instruments.get_mut(instrument_id).ok_or_else(|| {
+                BridgeError::InvalidInput(format!("unknown instrument {instrument_id}"))
+            })?;
             let rounded = round_to_tick(price, inst.info.price_tick);
             inst.last_price = rounded;
             inst.high_price = inst.high_price.max(rounded);
@@ -772,7 +794,9 @@ impl SimCtpGateway {
             .instruments
             .get(instrument_id)
             .map(|i| i.info.exchange_id.clone())
-            .ok_or_else(|| BridgeError::InvalidInput(format!("unknown instrument {instrument_id}")))?;
+            .ok_or_else(|| {
+                BridgeError::InvalidInput(format!("unknown instrument {instrument_id}"))
+            })?;
         let trade_id = format!("SIMYD{:06}", st.next_trade_id);
         st.next_trade_id += 1;
         st.pos_lots.push(SimPosLot {
@@ -1126,8 +1150,7 @@ impl CtpGateway for SimCtpGateway {
                     };
                     let pnl_by_trade =
                         (last - lot.open_price) * sign * f64::from(mult) * f64::from(lot.volume);
-                    let margin =
-                        st.margin_for(&lot.instrument_id, last, lot.volume, lot.direction);
+                    let margin = st.margin_for(&lot.instrument_id, last, lot.volume, lot.direction);
                     InvestorPositionDetailInfo {
                         instrument_id: lot.instrument_id.clone(),
                         exchange_id: lot.exchange_id.clone(),

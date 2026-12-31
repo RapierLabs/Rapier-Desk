@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
+use std::ops::Range;
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, uniform_list,
+};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::tab::{Tab, TabBar};
-use rapier_core::{Direction, Exchange, OffsetFlag, OrderStatus, PositionSummary};
+use rapier_core::{Direction, OffsetFlag, OrderStatus};
 use rust_i18n::t;
 
-use crate::engine::types::EngineCommand;
+use crate::engine::types::{EngineCommand, format_price};
 use crate::ui::theme::{Theme, ThemePalette, format_signed_money};
 use crate::ui::{BottomTab, PendingConfirmAction, RapierDeskApp};
 
@@ -24,38 +26,45 @@ pub fn render_bottom_tabs(
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
     let theme = Theme::current();
-    let grouped_positions = group_positions_by_contract(&app.snapshot.position_summaries);
+    let visible_positions_count = app
+        .snapshot
+        .position_summaries
+        .iter()
+        .filter(|p| p.total_volume > 0)
+        .count();
     let counts = [
-        grouped_positions.len(),
+        visible_positions_count,
         app.snapshot.position_details.len(),
         app.snapshot.active_orders.len(),
         app.snapshot.all_orders.len(),
         app.snapshot.trades.len(),
     ];
 
-    let tab_bar = TabBar::new("bottom-dock-tabs")
-        .underline()
-        .small()
-        .selected_index(app.active_bottom_tab.index())
-        .on_click(cx.listener(|this, idx: &usize, _, cx| {
-            this.active_bottom_tab = BottomTab::from_index(*idx);
-            cx.notify();
-        }))
-        .children(TABS.iter().enumerate().map(|(idx, &(_, key))| {
-            Tab::new().label(format!("{} ({})", t!(key), counts[idx]))
-        }));
+    let tab_bar =
+        TabBar::new("bottom-dock-tabs")
+            .underline()
+            .small()
+            .selected_index(app.active_bottom_tab.index())
+            .on_click(cx.listener(|this, idx: &usize, _, cx| {
+                this.active_bottom_tab = BottomTab::from_index(*idx);
+                cx.notify();
+            }))
+            .children(TABS.iter().enumerate().map(|(idx, &(_, key))| {
+                Tab::new().label(format!("{} ({})", t!(key), counts[idx]))
+            }));
 
     let body = match app.active_bottom_tab {
         BottomTab::PositionSummary => render_position_summary(app, &theme, cx),
-        BottomTab::PositionDetail => render_position_detail(app, &theme),
+        BottomTab::PositionDetail => render_position_detail(app, &theme, cx),
         BottomTab::WorkingOrders => render_working_orders(app, &theme, cx),
-        BottomTab::AllOrders => render_all_orders(app, &theme),
-        BottomTab::Trades => render_trades(app, &theme),
+        BottomTab::AllOrders => render_all_orders(app, &theme, cx),
+        BottomTab::Trades => render_trades(app, &theme, cx),
     };
 
     div()
         .flex()
         .flex_col()
+        .flex_shrink_0()
         .w_full()
         .h(px(188.0))
         .bg(theme.bg_panel)
@@ -63,35 +72,9 @@ pub fn render_bottom_tabs(
         .border_color(theme.border)
         .rounded(px(4.0))
         .overflow_hidden()
-        .child(tab_bar)
+        .child(div().flex_shrink_0().child(tab_bar))
         .child(body)
         .into_any_element()
-}
-
-struct ContractPositionRow<'a> {
-    instrument_id: String,
-    exchange: Exchange,
-    long: Option<&'a PositionSummary>,
-    short: Option<&'a PositionSummary>,
-}
-
-fn group_positions_by_contract(summaries: &[PositionSummary]) -> Vec<ContractPositionRow<'_>> {
-    let mut map: BTreeMap<String, ContractPositionRow<'_>> = BTreeMap::new();
-    for pos in summaries {
-        let entry = map
-            .entry(pos.instrument_id.clone())
-            .or_insert_with(|| ContractPositionRow {
-                instrument_id: pos.instrument_id.clone(),
-                exchange: pos.exchange.clone(),
-                long: None,
-                short: None,
-            });
-        match pos.direction {
-            Direction::Buy => entry.long = Some(pos),
-            Direction::Sell => entry.short = Some(pos),
-        }
-    }
-    map.into_values().collect()
 }
 
 fn render_position_summary(
@@ -99,271 +82,220 @@ fn render_position_summary(
     theme: &ThemePalette,
     cx: &mut Context<RapierDeskApp>,
 ) -> AnyElement {
-    let row_hover = theme.bg_row_hover;
-    let grouped = group_positions_by_contract(&app.snapshot.position_summaries);
     let header = table_header(
         &[
-            (t!("tabs.col.contract").into_owned(), 86.0, false),
-            (t!("tabs.col.exchange").into_owned(), 56.0, false),
-            (t!("tabs.col.long_total").into_owned(), 62.0, true),
-            (t!("tabs.col.long_avail").into_owned(), 62.0, true),
-            (t!("tabs.col.long_avg").into_owned(), 82.0, true),
-            (t!("tabs.col.short_total").into_owned(), 62.0, true),
-            (t!("tabs.col.short_avail").into_owned(), 62.0, true),
-            (t!("tabs.col.short_avg").into_owned(), 82.0, true),
-            (t!("tabs.col.last").into_owned(), 82.0, true),
-            (t!("tabs.col.unrealized_pnl").into_owned(), 112.0, true),
-            (t!("tabs.col.margin").into_owned(), 98.0, true),
-            (t!("tabs.col.actions").into_owned(), 156.0, true),
+            (t!("tabs.col.contract").into_owned(), 96.0, false),
+            (t!("tabs.col.long_short").into_owned(), 64.0, false),
+            (t!("tabs.col.volume").into_owned(), 72.0, true),
+            (t!("tabs.col.available").into_owned(), 72.0, true),
+            (t!("tabs.col.frozen").into_owned(), 72.0, true),
+            (t!("tabs.col.avg_position_price").into_owned(), 96.0, true),
+            (t!("tabs.col.last").into_owned(), 96.0, true),
+            (t!("tabs.col.unrealized_pnl").into_owned(), 124.0, true),
+            (t!("tabs.col.actions").into_owned(), 124.0, true),
         ],
         theme,
     );
 
-    let none_str = t!("common.none_placeholder").into_owned();
-    let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
-    if grouped.is_empty() {
-        rows = rows.child(empty_row(&t!("tabs.empty.positions"), theme));
+    let row_count = app
+        .snapshot
+        .position_summaries
+        .iter()
+        .filter(|p| p.total_volume > 0)
+        .count();
+
+    let body: AnyElement = if row_count == 0 {
+        empty_row(&t!("tabs.empty.positions"), theme)
     } else {
-        for (i, row_data) in grouped.iter().enumerate() {
-            let inst_sel = row_data.instrument_id.clone();
+        uniform_list(
+            "pos-summary-list",
+            row_count,
+            cx.processor(move |this, range: Range<usize>, _window, cx| {
+                let row_theme = Theme::current();
+                let row_hover = row_theme.bg_row_hover;
+                let none_str = t!("common.none_placeholder").into_owned();
+                let visible: Vec<_> = this
+                    .snapshot
+                    .position_summaries
+                    .iter()
+                    .filter(|p| p.total_volume > 0)
+                    .collect();
+                let mut items = Vec::with_capacity(range.len());
+                for i in range {
+                    let Some(&pos) = visible.get(i) else {
+                        continue;
+                    };
+                    let inst_sel = pos.instrument_id.clone();
+                    let inst_close = pos.instrument_id.clone();
+                    let inst_rev = pos.instrument_id.clone();
+                    let dir = pos.direction;
+                    let avail_vol = pos.available_volume();
 
-            let (long_total_str, long_avail_str, long_avg_str, long_avail_vol) =
-                if let Some(p) = row_data.long {
-                    let av = p.available_volume();
-                    (
-                        p.total_volume.to_string(),
-                        av.to_string(),
-                        format!("{:.2}", p.avg_open_price),
-                        av,
-                    )
-                } else {
-                    (none_str.clone(), none_str.clone(), none_str.clone(), 0)
-                };
-
-            let (short_total_str, short_avail_str, short_avg_str, short_avail_vol) =
-                if let Some(p) = row_data.short {
-                    let av = p.available_volume();
-                    (
-                        p.total_volume.to_string(),
-                        av.to_string(),
-                        format!("{:.2}", p.avg_open_price),
-                        av,
-                    )
-                } else {
-                    (none_str.clone(), none_str.clone(), none_str.clone(), 0)
-                };
-
-            let total_pnl = row_data.long.map_or(0.0, |p| p.position_profit)
-                + row_data.short.map_or(0.0, |p| p.position_profit);
-            let total_margin = row_data.long.map_or(0.0, |p| p.use_margin)
-                + row_data.short.map_or(0.0, |p| p.use_margin);
-
-            let last_price_str = app
-                .snapshot
-                .quotes
-                .iter()
-                .find(|q| q.instrument_id == row_data.instrument_id)
-                .map(|q| format!("{:.2}", q.last_price()))
-                .unwrap_or_else(|| none_str.clone());
-
-            let mut actions = div()
-                .w(px(156.0))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .gap(px(4.0));
-
-            if row_data.long.is_some() {
-                let inst_close = row_data.instrument_id.clone();
-                actions = actions.child(
-                    div()
-                        .id(SharedString::from(format!("pos-close-long-{i}")))
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded(px(3.0))
-                        .cursor_pointer()
-                        .bg(theme.up_red_bg)
-                        .border_1()
-                        .border_color(theme.up_red)
-                        .text_color(theme.up_red)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.close_position_one_click(
-                                &inst_close,
-                                Direction::Buy,
-                                long_avail_vol,
-                            );
-                            cx.notify();
-                        }))
-                        .child(t!("tabs.action.close_long").into_owned()),
-                );
-            }
-            if row_data.short.is_some() {
-                let inst_close = row_data.instrument_id.clone();
-                actions = actions.child(
-                    div()
-                        .id(SharedString::from(format!("pos-close-short-{i}")))
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded(px(3.0))
-                        .cursor_pointer()
-                        .bg(theme.down_green_bg)
-                        .border_1()
-                        .border_color(theme.down_green)
-                        .text_color(theme.down_green)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.close_position_one_click(
-                                &inst_close,
-                                Direction::Sell,
-                                short_avail_vol,
-                            );
-                            cx.notify();
-                        }))
-                        .child(t!("tabs.action.close_short").into_owned()),
-                );
-            }
-            if row_data.long.is_some() ^ row_data.short.is_some() {
-                let inst_rev = row_data.instrument_id.clone();
-                let dir = if row_data.long.is_some() {
-                    Direction::Buy
-                } else {
-                    Direction::Sell
-                };
-                actions = actions.child(
-                    div()
-                        .id(SharedString::from(format!("pos-rev-{i}")))
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded(px(3.0))
-                        .cursor_pointer()
-                        .bg(theme.accent_cyan_bg)
-                        .border_1()
-                        .border_color(theme.accent_cyan)
-                        .text_color(theme.accent_cyan)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.trigger_quick_action(PendingConfirmAction::ReversePosition(
-                                inst_rev.clone(),
-                                dir,
-                            ));
-                            cx.notify();
-                        }))
-                        .child(t!("tabs.action.reverse").into_owned()),
-                );
-            }
-
-            rows = rows.child(
-                div()
-                    .id(SharedString::from(format!("pos-sum-{i}")))
-                    .flex()
-                    .items_center()
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .bg(if i.is_multiple_of(2) {
-                        theme.bg_panel
-                    } else {
-                        theme.bg_panel_alt
-                    })
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .hover(move |s| s.bg(row_hover))
-                    .text_xs()
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                        if event.click_count() >= 2 {
-                            this.open_chart_for(&inst_sel);
-                        } else {
-                            this.select_instrument(&inst_sel);
+                    let (dir_label, dir_color) = match dir {
+                        Direction::Buy => (t!("common.dir.long").into_owned(), row_theme.up_red),
+                        Direction::Sell => {
+                            (t!("common.dir.short").into_owned(), row_theme.down_green)
                         }
-                        cx.notify();
-                    }))
-                    .child(cell_left(&row_data.instrument_id, 86.0, theme.text_primary, true))
-                    .child(cell_left(row_data.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_right(
-                        &long_total_str,
-                        62.0,
-                        if row_data.long.is_some() {
-                            theme.up_red
-                        } else {
-                            theme.text_muted
-                        },
-                        row_data.long.is_some(),
-                    ))
-                    .child(cell_right(
-                        &long_avail_str,
-                        62.0,
-                        if row_data.long.is_some() {
-                            theme.accent_cyan
-                        } else {
-                            theme.text_muted
-                        },
-                        row_data.long.is_some(),
-                    ))
-                    .child(cell_right(
-                        &long_avg_str,
-                        82.0,
-                        if row_data.long.is_some() {
-                            theme.text_secondary
-                        } else {
-                            theme.text_muted
-                        },
-                        false,
-                    ))
-                    .child(cell_right(
-                        &short_total_str,
-                        62.0,
-                        if row_data.short.is_some() {
-                            theme.down_green
-                        } else {
-                            theme.text_muted
-                        },
-                        row_data.short.is_some(),
-                    ))
-                    .child(cell_right(
-                        &short_avail_str,
-                        62.0,
-                        if row_data.short.is_some() {
-                            theme.accent_cyan
-                        } else {
-                            theme.text_muted
-                        },
-                        row_data.short.is_some(),
-                    ))
-                    .child(cell_right(
-                        &short_avg_str,
-                        82.0,
-                        if row_data.short.is_some() {
-                            theme.text_secondary
-                        } else {
-                            theme.text_muted
-                        },
-                        false,
-                    ))
-                    .child(cell_right(&last_price_str, 82.0, theme.text_primary, false))
-                    .child(cell_right(
-                        &format_signed_money(total_pnl),
-                        112.0,
-                        theme.pnl_color(total_pnl),
-                        true,
-                    ))
-                    .child(cell_right(
-                        &format!("{total_margin:.0}"),
-                        98.0,
-                        theme.text_secondary,
-                        false,
-                    ))
-                    .child(actions),
-            );
-        }
-    }
+                    };
+                    let frozen_color = if pos.frozen_volume > 0 {
+                        row_theme.accent_amber
+                    } else {
+                        row_theme.text_muted
+                    };
+                    let last_price_str = this
+                        .snapshot
+                        .quotes
+                        .iter()
+                        .find(|q| q.instrument_id == pos.instrument_id)
+                        .map(|q| format_price(q.last_price(), q.price_tick))
+                        .unwrap_or_else(|| none_str.clone());
+
+                    let actions = div()
+                        .w(px(124.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pos-close-{i}")))
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(3.0))
+                                .cursor_pointer()
+                                .bg(if dir == Direction::Buy {
+                                    row_theme.up_red_bg
+                                } else {
+                                    row_theme.down_green_bg
+                                })
+                                .border_1()
+                                .border_color(dir_color)
+                                .text_color(dir_color)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_position_one_click(&inst_close, dir, avail_vol);
+                                    cx.notify();
+                                }))
+                                .child(t!("tabs.action.close").into_owned()),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pos-rev-{i}")))
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(3.0))
+                                .cursor_pointer()
+                                .bg(row_theme.accent_cyan_bg)
+                                .border_1()
+                                .border_color(row_theme.accent_cyan)
+                                .text_color(row_theme.accent_cyan)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.trigger_quick_action(
+                                        PendingConfirmAction::ReversePosition(
+                                            inst_rev.clone(),
+                                            dir,
+                                        ),
+                                    );
+                                    cx.notify();
+                                }))
+                                .child(t!("tabs.action.reverse").into_owned()),
+                        );
+
+                    items.push(
+                        div()
+                            .id(SharedString::from(format!("pos-sum-{i}")))
+                            .flex()
+                            .items_center()
+                            .h(px(26.0))
+                            .px(px(8.0))
+                            .bg(if i.is_multiple_of(2) {
+                                row_theme.bg_panel
+                            } else {
+                                row_theme.bg_panel_alt
+                            })
+                            .border_b_1()
+                            .border_color(row_theme.border)
+                            .hover(move |s| s.bg(row_hover))
+                            .text_xs()
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                                if event.click_count() >= 2 {
+                                    this.open_chart_for(&inst_sel);
+                                } else {
+                                    this.select_instrument(&inst_sel);
+                                }
+                                cx.notify();
+                            }))
+                            .child(cell_left(
+                                &pos.instrument_id,
+                                96.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_left(&dir_label, 64.0, dir_color, true))
+                            .child(cell_right(
+                                &pos.total_volume.to_string(),
+                                72.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_right(
+                                &avail_vol.to_string(),
+                                72.0,
+                                row_theme.accent_cyan,
+                                true,
+                            ))
+                            .child(cell_right(
+                                &pos.frozen_volume.to_string(),
+                                72.0,
+                                frozen_color,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &format!("{:.2}", pos.avg_open_price),
+                                96.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &last_price_str,
+                                96.0,
+                                row_theme.text_primary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &format_signed_money(pos.position_profit),
+                                124.0,
+                                row_theme.pnl_color(pos.position_profit),
+                                true,
+                            ))
+                            .child(actions),
+                    );
+                }
+                items
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
+    };
 
     div()
         .flex()
         .flex_col()
         .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
         .child(header)
-        .child(rows)
+        .child(body)
         .into_any_element()
 }
 
-fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
+fn render_position_detail(
+    app: &RapierDeskApp,
+    theme: &ThemePalette,
+    cx: &mut Context<RapierDeskApp>,
+) -> AnyElement {
     let header = table_header(
         &[
             (t!("tabs.col.lot_id").into_owned(), 112.0, false),
@@ -380,97 +312,147 @@ fn render_position_detail(app: &RapierDeskApp, theme: &ThemePalette) -> AnyEleme
         theme,
     );
 
-    let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
-    if app.snapshot.position_details.is_empty() {
-        rows = rows.child(empty_row(&t!("tabs.empty.position_details"), theme));
+    let row_count = app.snapshot.position_details.len();
+    let body: AnyElement = if row_count == 0 {
+        empty_row(&t!("tabs.empty.position_details"), theme)
     } else {
-        for (i, d) in app.snapshot.position_details.iter().enumerate() {
-            let is_today = d.is_today();
-            let last_price_str = app
-                .snapshot
-                .quotes
-                .iter()
-                .find(|q| q.instrument_id == d.instrument_id)
-                .map(|q| format!("{:.2}", q.last_price()))
-                .unwrap_or_else(|| t!("common.none_placeholder").into_owned());
-            let dir_color = if d.direction == Direction::Buy {
-                theme.up_red
-            } else {
-                theme.down_green
-            };
-            let dir_label = if d.direction == Direction::Buy {
-                t!("common.dir.long").into_owned()
-            } else {
-                t!("common.dir.short").into_owned()
-            };
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(25.0))
-                    .px(px(8.0))
-                    .bg(if i.is_multiple_of(2) {
-                        theme.bg_panel
+        uniform_list(
+            "pos-detail-list",
+            row_count,
+            cx.processor(move |this, range: Range<usize>, _window, _cx| {
+                let row_theme = Theme::current();
+                let none_str = t!("common.none_placeholder").into_owned();
+                let mut items = Vec::with_capacity(range.len());
+                for i in range {
+                    let Some(d) = this.snapshot.position_details.get(i) else {
+                        continue;
+                    };
+                    let is_today = d.is_today();
+                    let last_price_str = this
+                        .snapshot
+                        .quotes
+                        .iter()
+                        .find(|q| q.instrument_id == d.instrument_id)
+                        .map(|q| format_price(q.last_price(), q.price_tick))
+                        .unwrap_or_else(|| none_str.clone());
+                    let dir_color = if d.direction == Direction::Buy {
+                        row_theme.up_red
                     } else {
-                        theme.bg_panel_alt
-                    })
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_xs()
-                    .child(cell_left(&d.trade_id, 112.0, theme.text_muted, false))
-                    .child(cell_left(&d.instrument_id, 86.0, theme.text_primary, true))
-                    .child(cell_left(d.exchange.as_code(), 58.0, theme.text_muted, false))
-                    .child(cell_left(&dir_label, 56.0, dir_color, true))
-                    .child(
+                        row_theme.down_green
+                    };
+                    let dir_label = if d.direction == Direction::Buy {
+                        t!("common.dir.long").into_owned()
+                    } else {
+                        t!("common.dir.short").into_owned()
+                    };
+                    items.push(
                         div()
-                            .w(px(72.0))
-                            .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .pr(px(8.0))
-                            .overflow_hidden()
+                            .h(px(25.0))
+                            .px(px(8.0))
+                            .bg(if i.is_multiple_of(2) {
+                                row_theme.bg_panel
+                            } else {
+                                row_theme.bg_panel_alt
+                            })
+                            .border_b_1()
+                            .border_color(row_theme.border)
+                            .text_xs()
+                            .child(cell_left(&d.trade_id, 112.0, row_theme.text_muted, false))
+                            .child(cell_left(
+                                &d.instrument_id,
+                                86.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_left(
+                                d.exchange.as_code(),
+                                58.0,
+                                row_theme.text_muted,
+                                false,
+                            ))
+                            .child(cell_left(&dir_label, 56.0, dir_color, true))
                             .child(
                                 div()
-                                    .px(px(5.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.0))
-                                    .bg(if is_today {
-                                        theme.accent_cyan_bg
-                                    } else {
-                                        theme.accent_amber_bg
-                                    })
-                                    .text_color(if is_today {
-                                        theme.accent_cyan
-                                    } else {
-                                        theme.accent_amber
-                                    })
-                                    .child(if is_today {
-                                        t!("tabs.badge.today").into_owned()
-                                    } else {
-                                        t!("tabs.badge.yesterday").into_owned()
-                                    }),
-                            ),
-                    )
-                    .child(cell_left(&d.open_date, 92.0, theme.text_secondary, false))
-                    .child(cell_right(&d.volume.to_string(), 68.0, theme.text_primary, true))
-                    .child(cell_right(&format!("{:.2}", d.open_price), 96.0, theme.text_secondary, false))
-                    .child(cell_right(&last_price_str, 96.0, theme.text_primary, false))
-                    .child(cell_right(
-                        &format_signed_money(d.position_profit),
-                        120.0,
-                        theme.pnl_color(d.position_profit),
-                        true,
-                    )),
-            );
-        }
-    }
+                                    .w(px(72.0))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .pr(px(8.0))
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(3.0))
+                                            .bg(if is_today {
+                                                row_theme.accent_cyan_bg
+                                            } else {
+                                                row_theme.accent_amber_bg
+                                            })
+                                            .text_color(if is_today {
+                                                row_theme.accent_cyan
+                                            } else {
+                                                row_theme.accent_amber
+                                            })
+                                            .child(if is_today {
+                                                t!("tabs.badge.today").into_owned()
+                                            } else {
+                                                t!("tabs.badge.yesterday").into_owned()
+                                            }),
+                                    ),
+                            )
+                            .child(cell_left(
+                                &d.open_date,
+                                92.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &d.volume.to_string(),
+                                68.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_right(
+                                &format!("{:.2}", d.open_price),
+                                96.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &last_price_str,
+                                96.0,
+                                row_theme.text_primary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &format_signed_money(d.position_profit),
+                                120.0,
+                                row_theme.pnl_color(d.position_profit),
+                                true,
+                            )),
+                    );
+                }
+                items
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
+    };
 
     div()
         .flex()
         .flex_col()
         .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
         .child(header)
-        .child(rows)
+        .child(body)
         .into_any_element()
 }
 
@@ -495,92 +477,142 @@ fn render_working_orders(
         theme,
     );
 
-    let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
-    if app.snapshot.active_orders.is_empty() {
-        rows = rows.child(empty_row(&t!("tabs.empty.working_orders"), theme));
+    let row_count = app.snapshot.active_orders.len();
+    let body: AnyElement = if row_count == 0 {
+        empty_row(&t!("tabs.empty.working_orders"), theme)
     } else {
-        for (i, ord) in app.snapshot.active_orders.iter().enumerate() {
-            let order_ref = ord.order_ref.clone();
-            let dir_color = if ord.direction == Direction::Buy {
-                theme.up_red
-            } else {
-                theme.down_green
-            };
-            let dir_label = if ord.direction == Direction::Buy {
-                t!("common.dir.buy").into_owned()
-            } else {
-                t!("common.dir.sell").into_owned()
-            };
-            let offset_text = offset_label(ord.offset);
-            let status_text = localized_order_status(ord.status);
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .bg(if i.is_multiple_of(2) {
-                        theme.bg_panel
+        uniform_list(
+            "working-orders-list",
+            row_count,
+            cx.processor(move |this, range: Range<usize>, _window, cx| {
+                let row_theme = Theme::current();
+                let mut items = Vec::with_capacity(range.len());
+                for i in range {
+                    let Some(ord) = this.snapshot.active_orders.get(i) else {
+                        continue;
+                    };
+                    let order_ref = ord.order_ref.clone();
+                    let order_sys_id = ord.order_sys_id.clone().unwrap_or_default();
+                    let front_id = ord.front_id;
+                    let session_id = ord.session_id;
+                    let dir_color = if ord.direction == Direction::Buy {
+                        row_theme.up_red
                     } else {
-                        theme.bg_panel_alt
-                    })
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_xs()
-                    .child(cell_left(&ord.order_ref, 84.0, theme.text_muted, false))
-                    .child(cell_left(&ord.instrument_id, 84.0, theme.text_primary, true))
-                    .child(cell_left(ord.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_left(&dir_label, 54.0, dir_color, true))
-                    .child(cell_left(&offset_text, 78.0, theme.text_secondary, false))
-                    .child(cell_right(&format!("{:.2}", ord.limit_price()), 86.0, theme.text_primary, true))
-                    .child(cell_right(
-                        &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
-                        88.0,
-                        theme.text_secondary,
-                        false,
-                    ))
-                    .child(cell_left(&status_text, 84.0, theme.accent_amber, true))
-                    .child(cell_left(&ord.insert_time, 76.0, theme.text_muted, false))
-                    .child(
+                        row_theme.down_green
+                    };
+                    let dir_label = if ord.direction == Direction::Buy {
+                        t!("common.dir.buy").into_owned()
+                    } else {
+                        t!("common.dir.sell").into_owned()
+                    };
+                    let offset_text = offset_label(ord.offset);
+                    let status_text = localized_order_status(ord.status);
+                    items.push(
                         div()
-                            .w(px(80.0))
                             .flex()
-                            .justify_end()
+                            .items_center()
+                            .h(px(26.0))
+                            .px(px(8.0))
+                            .bg(if i.is_multiple_of(2) {
+                                row_theme.bg_panel
+                            } else {
+                                row_theme.bg_panel_alt
+                            })
+                            .border_b_1()
+                            .border_color(row_theme.border)
+                            .text_xs()
+                            .child(cell_left(&ord.order_ref, 84.0, row_theme.text_muted, false))
+                            .child(cell_left(
+                                &ord.instrument_id,
+                                84.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_left(
+                                ord.exchange.as_code(),
+                                56.0,
+                                row_theme.text_muted,
+                                false,
+                            ))
+                            .child(cell_left(&dir_label, 54.0, dir_color, true))
+                            .child(cell_left(
+                                &offset_text,
+                                78.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &format!("{:.2}", ord.limit_price()),
+                                86.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_right(
+                                &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
+                                88.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_left(&status_text, 84.0, row_theme.accent_amber, true))
+                            .child(cell_left(
+                                &ord.insert_time,
+                                76.0,
+                                row_theme.text_muted,
+                                false,
+                            ))
                             .child(
-                                div()
-                                    .id(SharedString::from(format!("cancel-ord-{i}")))
-                                    .px(px(8.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.0))
-                                    .cursor_pointer()
-                                    .bg(theme.up_red_bg)
-                                    .border_1()
-                                    .border_color(theme.up_red)
-                                    .text_color(theme.up_red)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_cmd(EngineCommand::CancelOrder {
-                                            order_ref: order_ref.clone(),
-                                        });
-                                        cx.notify();
-                                    }))
-                                    .child(t!("tabs.action.cancel").into_owned()),
+                                div().w(px(80.0)).flex().justify_end().child(
+                                    div()
+                                        .id(SharedString::from(format!("cancel-ord-{i}")))
+                                        .px(px(8.0))
+                                        .py(px(1.0))
+                                        .rounded(px(3.0))
+                                        .cursor_pointer()
+                                        .bg(row_theme.up_red_bg)
+                                        .border_1()
+                                        .border_color(row_theme.up_red)
+                                        .text_color(row_theme.up_red)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_cmd(EngineCommand::CancelOrder {
+                                                front_id,
+                                                session_id,
+                                                order_ref: order_ref.clone(),
+                                                order_sys_id: order_sys_id.clone(),
+                                            });
+                                            cx.notify();
+                                        }))
+                                        .child(t!("tabs.action.cancel").into_owned()),
+                                ),
                             ),
-                    ),
-            );
-        }
-    }
+                    );
+                }
+                items
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
+    };
 
     div()
         .flex()
         .flex_col()
         .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
         .child(header)
-        .child(rows)
+        .child(body)
         .into_any_element()
 }
 
-fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
+fn render_all_orders(
+    app: &RapierDeskApp,
+    theme: &ThemePalette,
+    cx: &mut Context<RapierDeskApp>,
+) -> AnyElement {
     let header = table_header(
         &[
             (t!("tabs.col.order_ref").into_owned(), 84.0, false),
@@ -596,77 +628,127 @@ fn render_all_orders(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
         theme,
     );
 
-    let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
-    if app.snapshot.all_orders.is_empty() {
-        rows = rows.child(empty_row(&t!("tabs.empty.all_orders"), theme));
+    let row_count = app.snapshot.all_orders.len();
+    let body: AnyElement = if row_count == 0 {
+        empty_row(&t!("tabs.empty.all_orders"), theme)
     } else {
-        for (i, ord) in app.snapshot.all_orders.iter().take(8).enumerate() {
-            let status_color = match ord.status {
-                OrderStatus::AllTraded => theme.down_green,
-                OrderStatus::Accepted
-                | OrderStatus::PartTradedQueueing
-                | OrderStatus::PendingSubmit => theme.accent_amber,
-                OrderStatus::Canceled | OrderStatus::PartTradedNotQueueing => theme.text_muted,
-                OrderStatus::Rejected | OrderStatus::Unknown => theme.up_red,
-            };
-            let dir_label = if ord.direction == Direction::Buy {
-                t!("common.dir.buy").into_owned()
-            } else {
-                t!("common.dir.sell").into_owned()
-            };
-            let offset_text = offset_label(ord.offset);
-            let status_text = localized_order_status(ord.status);
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(25.0))
-                    .px(px(8.0))
-                    .bg(if i.is_multiple_of(2) {
-                        theme.bg_panel
+        uniform_list(
+            "all-orders-list",
+            row_count,
+            cx.processor(move |this, range: Range<usize>, _window, _cx| {
+                let row_theme = Theme::current();
+                let mut items = Vec::with_capacity(range.len());
+                for i in range {
+                    let Some(ord) = this.snapshot.all_orders.get(i) else {
+                        continue;
+                    };
+                    let status_color = match ord.status {
+                        OrderStatus::AllTraded => row_theme.down_green,
+                        OrderStatus::Accepted
+                        | OrderStatus::PartTradedQueueing
+                        | OrderStatus::PendingSubmit => row_theme.accent_amber,
+                        OrderStatus::Canceled | OrderStatus::PartTradedNotQueueing => {
+                            row_theme.text_muted
+                        }
+                        OrderStatus::Rejected | OrderStatus::Unknown => row_theme.up_red,
+                    };
+                    let dir_label = if ord.direction == Direction::Buy {
+                        t!("common.dir.buy").into_owned()
                     } else {
-                        theme.bg_panel_alt
-                    })
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_xs()
-                    .child(cell_left(&ord.order_ref, 84.0, theme.text_muted, false))
-                    .child(cell_left(&ord.instrument_id, 84.0, theme.text_primary, true))
-                    .child(cell_left(
-                        &dir_label,
-                        54.0,
-                        if ord.direction == Direction::Buy {
-                            theme.up_red
-                        } else {
-                            theme.down_green
-                        },
-                        true,
-                    ))
-                    .child(cell_left(&offset_text, 78.0, theme.text_secondary, false))
-                    .child(cell_right(&format!("{:.2}", ord.limit_price()), 86.0, theme.text_primary, false))
-                    .child(cell_right(
-                        &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
-                        88.0,
-                        theme.text_secondary,
-                        false,
-                    ))
-                    .child(cell_left(&status_text, 80.0, status_color, true))
-                    .child(cell_left(&ord.insert_time, 76.0, theme.text_muted, false))
-                    .child(cell_left(&ord.status_msg, 280.0, theme.text_secondary, false)),
-            );
-        }
-    }
+                        t!("common.dir.sell").into_owned()
+                    };
+                    let offset_text = offset_label(ord.offset);
+                    let status_text = localized_order_status(ord.status);
+                    items.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(25.0))
+                            .px(px(8.0))
+                            .bg(if i.is_multiple_of(2) {
+                                row_theme.bg_panel
+                            } else {
+                                row_theme.bg_panel_alt
+                            })
+                            .border_b_1()
+                            .border_color(row_theme.border)
+                            .text_xs()
+                            .child(cell_left(&ord.order_ref, 84.0, row_theme.text_muted, false))
+                            .child(cell_left(
+                                &ord.instrument_id,
+                                84.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_left(
+                                &dir_label,
+                                54.0,
+                                if ord.direction == Direction::Buy {
+                                    row_theme.up_red
+                                } else {
+                                    row_theme.down_green
+                                },
+                                true,
+                            ))
+                            .child(cell_left(
+                                &offset_text,
+                                78.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &format!("{:.2}", ord.limit_price()),
+                                86.0,
+                                row_theme.text_primary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &format!("{} / {}", ord.volume_traded, ord.volume_total_original),
+                                88.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_left(&status_text, 80.0, status_color, true))
+                            .child(cell_left(
+                                &ord.insert_time,
+                                76.0,
+                                row_theme.text_muted,
+                                false,
+                            ))
+                            .child(cell_left(
+                                &ord.status_msg,
+                                280.0,
+                                row_theme.text_secondary,
+                                false,
+                            )),
+                    );
+                }
+                items
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
+    };
 
     div()
         .flex()
         .flex_col()
         .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
         .child(header)
-        .child(rows)
+        .child(body)
         .into_any_element()
 }
 
-fn render_trades(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
+fn render_trades(
+    app: &RapierDeskApp,
+    theme: &ThemePalette,
+    cx: &mut Context<RapierDeskApp>,
+) -> AnyElement {
     let header = table_header(
         &[
             (t!("tabs.col.trade_id").into_owned(), 86.0, false),
@@ -683,60 +765,114 @@ fn render_trades(app: &RapierDeskApp, theme: &ThemePalette) -> AnyElement {
         theme,
     );
 
-    let mut rows = div().flex().flex_col().flex_1().overflow_hidden();
-    if app.snapshot.trades.is_empty() {
-        rows = rows.child(empty_row(&t!("tabs.empty.trades"), theme));
+    let row_count = app.snapshot.trades.len();
+    let body: AnyElement = if row_count == 0 {
+        empty_row(&t!("tabs.empty.trades"), theme)
     } else {
-        for (i, tr) in app.snapshot.trades.iter().take(8).enumerate() {
-            let dir_label = if tr.direction == Direction::Buy {
-                t!("common.dir.buy").into_owned()
-            } else {
-                t!("common.dir.sell").into_owned()
-            };
-            let offset_text = offset_label(tr.offset);
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(25.0))
-                    .px(px(8.0))
-                    .bg(if i.is_multiple_of(2) {
-                        theme.bg_panel
+        uniform_list(
+            "trades-list",
+            row_count,
+            cx.processor(move |this, range: Range<usize>, _window, _cx| {
+                let row_theme = Theme::current();
+                let mut items = Vec::with_capacity(range.len());
+                for i in range {
+                    let Some(tr) = this.snapshot.trades.get(i) else {
+                        continue;
+                    };
+                    let dir_label = if tr.direction == Direction::Buy {
+                        t!("common.dir.buy").into_owned()
                     } else {
-                        theme.bg_panel_alt
-                    })
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_xs()
-                    .child(cell_left(&tr.trade_id, 86.0, theme.accent_cyan, false))
-                    .child(cell_left(&tr.order_ref, 84.0, theme.text_muted, false))
-                    .child(cell_left(&tr.instrument_id, 84.0, theme.text_primary, true))
-                    .child(cell_left(tr.exchange.as_code(), 56.0, theme.text_muted, false))
-                    .child(cell_left(
-                        &dir_label,
-                        54.0,
-                        if tr.direction == Direction::Buy {
-                            theme.up_red
-                        } else {
-                            theme.down_green
-                        },
-                        true,
-                    ))
-                    .child(cell_left(&offset_text, 78.0, theme.text_secondary, false))
-                    .child(cell_right(&format!("{:.2}", tr.price), 90.0, theme.text_primary, true))
-                    .child(cell_right(&tr.volume.to_string(), 64.0, theme.text_primary, true))
-                    .child(cell_right(&tr.trade_date, 84.0, theme.text_muted, false))
-                    .child(cell_right(&tr.trade_time, 84.0, theme.text_secondary, false)),
-            );
-        }
-    }
+                        t!("common.dir.sell").into_owned()
+                    };
+                    let offset_text = offset_label(tr.offset);
+                    items.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(25.0))
+                            .px(px(8.0))
+                            .bg(if i.is_multiple_of(2) {
+                                row_theme.bg_panel
+                            } else {
+                                row_theme.bg_panel_alt
+                            })
+                            .border_b_1()
+                            .border_color(row_theme.border)
+                            .text_xs()
+                            .child(cell_left(&tr.trade_id, 86.0, row_theme.accent_cyan, false))
+                            .child(cell_left(&tr.order_ref, 84.0, row_theme.text_muted, false))
+                            .child(cell_left(
+                                &tr.instrument_id,
+                                84.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_left(
+                                tr.exchange.as_code(),
+                                56.0,
+                                row_theme.text_muted,
+                                false,
+                            ))
+                            .child(cell_left(
+                                &dir_label,
+                                54.0,
+                                if tr.direction == Direction::Buy {
+                                    row_theme.up_red
+                                } else {
+                                    row_theme.down_green
+                                },
+                                true,
+                            ))
+                            .child(cell_left(
+                                &offset_text,
+                                78.0,
+                                row_theme.text_secondary,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &format!("{:.2}", tr.price),
+                                90.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_right(
+                                &tr.volume.to_string(),
+                                64.0,
+                                row_theme.text_primary,
+                                true,
+                            ))
+                            .child(cell_right(
+                                &tr.trade_date,
+                                84.0,
+                                row_theme.text_muted,
+                                false,
+                            ))
+                            .child(cell_right(
+                                &tr.trade_time,
+                                84.0,
+                                row_theme.text_secondary,
+                                false,
+                            )),
+                    );
+                }
+                items
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
+    };
 
     div()
         .flex()
         .flex_col()
         .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
         .child(header)
-        .child(rows)
+        .child(body)
         .into_any_element()
 }
 
@@ -744,6 +880,7 @@ fn table_header(cols: &[(String, f32, bool)], theme: &ThemePalette) -> AnyElemen
     let mut row = div()
         .flex()
         .items_center()
+        .flex_shrink_0()
         .h(px(23.0))
         .px(px(8.0))
         .bg(theme.bg_panel_alt)

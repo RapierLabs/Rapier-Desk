@@ -89,22 +89,19 @@ pub fn render_order_ticket(
                 }),
         )
         .child(
-            div()
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child(
-                    quote
-                        .map(|q| {
-                            t!(
-                                "ticket.contract_meta",
-                                exch = q.exchange.as_code(),
-                                tick = q.price_tick,
-                                mult = q.volume_multiple
-                            )
-                            .into_owned()
-                        })
-                        .unwrap_or_else(|| t!("ticket.no_contract").into_owned()),
-                ),
+            div().text_xs().text_color(theme.text_muted).child(
+                quote
+                    .map(|q| {
+                        t!(
+                            "ticket.contract_meta",
+                            exch = q.exchange.as_code(),
+                            tick = q.price_tick,
+                            mult = q.volume_multiple
+                        )
+                        .into_owned()
+                    })
+                    .unwrap_or_else(|| t!("ticket.no_contract").into_owned()),
+            ),
         );
 
     // Direction Toggle: Buy (Red) / Sell (Green)
@@ -140,11 +137,7 @@ pub fn render_order_ticket(
                     theme.bg_input
                 })
                 .border_1()
-                .border_color(if is_buy {
-                    theme.up_red
-                } else {
-                    theme.border
-                })
+                .border_color(if is_buy { theme.up_red } else { theme.border })
                 .text_color(if is_buy {
                     theme.text_on_solid
                 } else {

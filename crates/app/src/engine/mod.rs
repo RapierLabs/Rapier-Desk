@@ -2,7 +2,7 @@ pub mod brokers;
 pub mod state;
 pub mod types;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +24,8 @@ use crate::engine::brokers::{
     SIM_BROKER_ID, builtin_simulation_broker, default_brokers_xml_path, is_simulation_broker,
 };
 use crate::engine::state::{
-    EngineState, dir_to_ctp, offset_to_ctp, shanghai_clock_str, shanghai_trading_day_str,
+    EngineState, dir_to_ctp, make_order_key, offset_to_ctp, shanghai_clock_str,
+    shanghai_trading_day_str,
 };
 use crate::engine::types::{
     EngineCommand, LoadedCredentialsResult, LoginCommand, NoticeLevel, OrderSubmitCommand,
@@ -36,6 +37,12 @@ const SIM_TICK_INTERVAL: Duration = Duration::from_millis(180);
 
 /// Periodic CTP `ReqQryTradingAccount` sync cadence (rate-limited by `QueryRateLimiter`).
 const ACCOUNT_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Maximum wait for an in-flight CTP query before recovering the queue.
+const IN_FLIGHT_QUERY_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Maximum retry attempts for CTP ErrorID 90 ("query not ready").
+const MAX_QUERY_RETRIES: u8 = 5;
 
 enum ActiveGateway {
     Sim(Arc<SimCtpGateway>),
@@ -58,7 +65,7 @@ impl ActiveGateway {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum QueuedQuery {
     SettlementInfo,
     Instruments,
@@ -108,6 +115,8 @@ struct EngineRuntime {
     pending_login: Option<LoginCommand>,
     query_queue: VecDeque<QueuedQuery>,
     query_limiter: QueryRateLimiter,
+    in_flight_query: Option<(QueuedQuery, Instant)>,
+    query_retries: HashMap<QueuedQuery, u8>,
     config_store: Option<AppConfigStore>,
     credential_store: Box<dyn CredentialStore>,
     /// Tracks whether we are receiving a fresh position/detail query batch to replace stale rows.
@@ -135,6 +144,7 @@ impl EngineRuntime {
         let xml_path = config
             .brokers_xml_path
             .clone()
+            .filter(|p| p.is_file())
             .or_else(default_brokers_xml_path);
         if let Some(path) = xml_path {
             match parse_brokers_xml_file(&path) {
@@ -165,7 +175,9 @@ impl EngineRuntime {
             gateway: None,
             pending_login: None,
             query_queue: VecDeque::new(),
-            query_limiter: QueryRateLimiter::default_ctp(),
+            query_limiter: QueryRateLimiter::new(0.9, 1.0),
+            in_flight_query: None,
+            query_retries: HashMap::new(),
             config_store,
             credential_store,
             receiving_positions: false,
@@ -245,10 +257,18 @@ impl EngineRuntime {
         };
         let is_sim = active.as_sim().is_some();
 
-        while let Some(&next_q) = self.query_queue.front() {
+        if let Some((cur, started)) = self.in_flight_query {
+            if started.elapsed() < IN_FLIGHT_QUERY_TIMEOUT {
+                return;
+            }
+            tracing::warn!(query = ?cur, "In-flight CTP query timed out; clearing lock");
+            self.in_flight_query = None;
+        }
+
+        if let Some(&next_q) = self.query_queue.front() {
             // For Live CTP, strictly obey SFIT's ~1 req/sec token-bucket rate limiter.
             if !is_sim && self.query_limiter.try_acquire().is_err() {
-                break;
+                return;
             }
             self.query_queue.pop_front();
             let gw = active.as_gateway();
@@ -270,13 +290,55 @@ impl EngineRuntime {
                 QueuedQuery::Orders => gw.query_orders(&QueryFilter::default()),
                 QueuedQuery::Trades => gw.query_trades(&QueryFilter::default()),
             };
-            if let Err(err) = res {
-                tracing::warn!(?next_q, error = %err, "Queued CTP query failed");
-                if matches!(err, rapier_ctp_bridge::BridgeError::RateLimited { .. }) {
-                    self.query_queue.push_front(next_q);
-                    break;
+            match res {
+                Ok(_) => {
+                    self.in_flight_query = Some((next_q, Instant::now()));
+                }
+                Err(err) => {
+                    tracing::warn!(?next_q, error = %err, "Queued CTP query failed");
+                    let should_retry = matches!(
+                        err,
+                        rapier_ctp_bridge::BridgeError::RateLimited { .. }
+                            | rapier_ctp_bridge::BridgeError::RequestFailed { code: -2 | -3, .. }
+                    );
+                    if should_retry {
+                        self.query_queue.push_front(next_q);
+                    }
                 }
             }
+        }
+    }
+
+    fn finish_in_flight_query(
+        &mut self,
+        q: QueuedQuery,
+        is_last: bool,
+        error: Option<&rapier_ctp_bridge::CtpErrorInfo>,
+    ) {
+        if (error.is_some() || is_last) && self.in_flight_query.is_some_and(|(cur, _)| cur == q) {
+            self.in_flight_query = None;
+        }
+        if let Some(err) = error {
+            if err.error_id == 90 {
+                let retries = self.query_retries.entry(q).or_insert(0);
+                *retries += 1;
+                if *retries <= MAX_QUERY_RETRIES {
+                    tracing::warn!(
+                        query = ?q,
+                        attempt = *retries,
+                        "CTP query returned ErrorID 90 (not ready); re-enqueueing"
+                    );
+                    self.enqueue_query(q);
+                } else {
+                    tracing::warn!(
+                        query = ?q,
+                        attempts = *retries,
+                        "CTP query exceeded max ErrorID 90 retries"
+                    );
+                }
+            }
+        } else if is_last {
+            self.query_retries.remove(&q);
         }
     }
 
@@ -290,7 +352,12 @@ impl EngineRuntime {
             EngineCommand::ConfirmSettlement => self.handle_confirm_settlement(),
             EngineCommand::Disconnect => self.handle_disconnect(),
             EngineCommand::SubmitOrder(req) => self.handle_submit_order(req),
-            EngineCommand::CancelOrder { order_ref } => self.handle_cancel_order(&order_ref),
+            EngineCommand::CancelOrder {
+                front_id,
+                session_id,
+                order_ref,
+                order_sys_id,
+            } => self.handle_cancel_order(front_id, session_id, &order_ref, &order_sys_id),
             EngineCommand::CancelByContract { instrument_id } => {
                 self.handle_cancel_by_contract(&instrument_id)
             }
@@ -307,8 +374,13 @@ impl EngineRuntime {
                 if self.state.phase.is_ready() {
                     self.enqueue_query(QueuedQuery::TradingAccount);
                     self.enqueue_query(QueuedQuery::Positions);
-                    self.state
-                        .push_notice(NoticeLevel::Info, "正在向柜台查询最新资金与持仓...");
+                    self.enqueue_query(QueuedQuery::PositionDetails);
+                    self.enqueue_query(QueuedQuery::Orders);
+                    self.enqueue_query(QueuedQuery::Trades);
+                    self.state.push_notice(
+                        NoticeLevel::Info,
+                        "正在向柜台查询最新资金、持仓、委托与成交...",
+                    );
                 }
             }
             EngineCommand::SelectChartContract { instrument_id } => {
@@ -359,8 +431,10 @@ impl EngineRuntime {
                     match self.credential_store.delete(&broker_id) {
                         Ok(()) => {
                             self.publish_loaded_credentials(broker_id, None);
-                            self.state
-                                .push_notice(NoticeLevel::Info, "已从系统钥匙串清除该期货公司的凭据");
+                            self.state.push_notice(
+                                NoticeLevel::Info,
+                                "已从系统钥匙串清除该期货公司的凭据",
+                            );
                         }
                         Err(err) => {
                             tracing::warn!(
@@ -420,10 +494,7 @@ impl EngineRuntime {
                     app_id: req.app_id.clone(),
                     auth_code: req.auth_code.clone(),
                 };
-                if let Err(err) = self
-                    .credential_store
-                    .save(&req.broker.broker_id, &creds)
-                {
+                if let Err(err) = self.credential_store.save(&req.broker.broker_id, &creds) {
                     tracing::warn!(
                         broker_id = %req.broker.broker_id,
                         error = %err,
@@ -557,6 +628,8 @@ impl EngineRuntime {
         }
         self.pending_login = None;
         self.query_queue.clear();
+        self.in_flight_query = None;
+        self.query_retries.clear();
         self.md_logged_in = false;
         self.desired_subscriptions.clear();
         self.subscribed_instruments.clear();
@@ -569,10 +642,8 @@ impl EngineRuntime {
     }
 
     fn handle_submit_order(&mut self, req: OrderSubmitCommand) {
-        self.state.last_processed_client_token = self
-            .state
-            .last_processed_client_token
-            .max(req.client_token);
+        self.state.last_processed_client_token =
+            self.state.last_processed_client_token.max(req.client_token);
 
         if !self.state.phase.is_ready() {
             self.state.push_notice(
@@ -603,11 +674,9 @@ impl EngineRuntime {
             return;
         }
 
-        let core_pricing = req.pricing_mode.to_core_mode(
-            req.limit_price,
-            quote.tick.last_price,
-            inst.price_tick,
-        );
+        let core_pricing =
+            req.pricing_mode
+                .to_core_mode(req.limit_price, quote.tick.last_price, inst.price_tick);
         let intent = req.offset_mode.to_intent(req.auto_priority);
         let opp_pos = self
             .state
@@ -630,8 +699,7 @@ impl EngineRuntime {
             Err(err) => {
                 self.state.pending_guard.complete(&req.instrument_id);
                 tracing::warn!(instrument_id = %req.instrument_id, error = %err, "Pre-trade guardrail rejected order");
-                self.state
-                    .push_notice(NoticeLevel::Error, format!("{err}"));
+                self.state.push_notice(NoticeLevel::Error, format!("{err}"));
                 return;
             }
         };
@@ -671,8 +739,15 @@ impl EngineRuntime {
             );
 
             // Track local Pending row immediately until RtnOrder arrives.
-            self.state.orders_by_ref.insert(
-                order_ref.clone(),
+            let order_key = make_order_key(
+                self.state.front_id,
+                self.state.session_id,
+                &order_ref,
+                inst.exchange.as_code(),
+                None,
+            );
+            self.state.orders.insert(
+                order_key.clone(),
                 rapier_core::Order {
                     order_ref: order_ref.clone(),
                     front_id: self.state.front_id,
@@ -695,13 +770,15 @@ impl EngineRuntime {
 
             if let Err(err) = active.as_gateway().insert_order(&ctp_req) {
                 self.state.pending_guard.complete(&inst.instrument_id);
-                if let Some(o) = self.state.orders_by_ref.get_mut(&order_ref) {
+                if let Some(o) = self.state.orders.get_mut(&order_key) {
                     o.status = OrderStatus::Rejected;
                     o.status_msg = format!("{err}");
                 }
                 tracing::warn!(order_ref = %order_ref, error = %err, "ReqOrderInsert failed");
-                self.state
-                    .push_notice(NoticeLevel::Error, format!("Order #{order_ref} failed: {err}"));
+                self.state.push_notice(
+                    NoticeLevel::Error,
+                    format!("Order #{order_ref} failed: {err}"),
+                );
             } else {
                 self.state.push_notice(
                     NoticeLevel::Info,
@@ -719,8 +796,34 @@ impl EngineRuntime {
         self.state.dirty = true;
     }
 
-    fn handle_cancel_order(&mut self, order_ref: &str) {
-        let Some(ord) = self.state.orders_by_ref.get(order_ref).cloned() else {
+    fn handle_cancel_order(
+        &mut self,
+        front_id: i32,
+        session_id: i32,
+        order_ref: &str,
+        order_sys_id: &str,
+    ) {
+        let trimmed_ref = order_ref.trim();
+        let trimmed_sys = order_sys_id.trim();
+        let key = make_order_key(
+            front_id,
+            session_id,
+            trimmed_ref,
+            "",
+            (!trimmed_sys.is_empty()).then_some(trimmed_sys),
+        );
+        let ord = self.state.orders.get(&key).cloned().or_else(|| {
+            if !trimmed_sys.is_empty() {
+                self.state
+                    .orders
+                    .values()
+                    .find(|o| o.order_sys_id.as_deref() == Some(trimmed_sys))
+                    .cloned()
+            } else {
+                None
+            }
+        });
+        let Some(ord) = ord else {
             return;
         };
         if !ord.is_working() {
@@ -737,7 +840,13 @@ impl EngineRuntime {
             front_id: ord.front_id,
             session_id: ord.session_id,
         };
-        tracing::info!(order_ref = %order_ref, instrument_id = %ord.instrument_id, "Submitting ReqOrderAction cancel");
+        tracing::info!(
+            front_id = ord.front_id,
+            session_id = ord.session_id,
+            order_ref = %ord.order_ref,
+            instrument_id = %ord.instrument_id,
+            "Submitting ReqOrderAction cancel"
+        );
         if let Err(err) = active.as_gateway().cancel_order(&req) {
             self.state
                 .push_notice(NoticeLevel::Error, format!("Cancel failed: {err}"));
@@ -745,16 +854,23 @@ impl EngineRuntime {
     }
 
     fn handle_cancel_by_contract(&mut self, instrument_id: &str) {
-        let refs: Vec<String> = self
+        let targets: Vec<(i32, i32, String, String)> = self
             .state
-            .orders_by_ref
+            .orders
             .values()
             .filter(|o| o.instrument_id == instrument_id && o.is_working())
-            .map(|o| o.order_ref.clone())
+            .map(|o| {
+                (
+                    o.front_id,
+                    o.session_id,
+                    o.order_ref.clone(),
+                    o.order_sys_id.clone().unwrap_or_default(),
+                )
+            })
             .collect();
-        let count = refs.len();
-        for r in refs {
-            self.handle_cancel_order(&r);
+        let count = targets.len();
+        for (front_id, session_id, order_ref, order_sys_id) in targets {
+            self.handle_cancel_order(front_id, session_id, &order_ref, &order_sys_id);
         }
         self.state.push_notice(
             NoticeLevel::Warning,
@@ -763,16 +879,23 @@ impl EngineRuntime {
     }
 
     fn handle_cancel_all(&mut self) {
-        let refs: Vec<String> = self
+        let targets: Vec<(i32, i32, String, String)> = self
             .state
-            .orders_by_ref
+            .orders
             .values()
             .filter(|o| o.is_working())
-            .map(|o| o.order_ref.clone())
+            .map(|o| {
+                (
+                    o.front_id,
+                    o.session_id,
+                    o.order_ref.clone(),
+                    o.order_sys_id.clone().unwrap_or_default(),
+                )
+            })
             .collect();
-        let count = refs.len();
-        for r in refs {
-            self.handle_cancel_order(&r);
+        let count = targets.len();
+        for (front_id, session_id, order_ref, order_sys_id) in targets {
+            self.handle_cancel_order(front_id, session_id, &order_ref, &order_sys_id);
         }
         self.state.push_notice(
             NoticeLevel::Warning,
@@ -786,7 +909,11 @@ impl EngineRuntime {
         direction: Direction,
         auto_priority: AutoOffsetPriority,
     ) {
-        let Some(pos) = self.state.position_summary(instrument_id, direction).cloned() else {
+        let Some(pos) = self
+            .state
+            .position_summary(instrument_id, direction)
+            .cloned()
+        else {
             self.state.push_notice(
                 NoticeLevel::Warning,
                 format!("No {:?} position to reverse on {instrument_id}", direction),
@@ -817,8 +944,7 @@ impl EngineRuntime {
         ) {
             Ok(t) => t,
             Err(err) => {
-                self.state
-                    .push_notice(NoticeLevel::Error, format!("{err}"));
+                self.state.push_notice(NoticeLevel::Error, format!("{err}"));
                 return;
             }
         };
@@ -893,7 +1019,7 @@ impl EngineRuntime {
             let rx = active.as_gateway().events();
             while let Ok(ev) = rx.try_recv() {
                 batch.push(ev);
-                if batch.len() >= 512 {
+                if batch.len() >= 4096 {
                     break;
                 }
             }
@@ -1001,8 +1127,9 @@ impl EngineRuntime {
                     .is_some_and(|l| l.simulate_password_change)
                 {
                     self.state.phase = SessionPhase::PasswordChangeRequired {
-                        reason: "Broker policy requires updating your initial password before trading."
-                            .to_owned(),
+                        reason:
+                            "Broker policy requires updating your initial password before trading."
+                                .to_owned(),
                     };
                     self.state.dirty = true;
                 } else {
@@ -1031,7 +1158,10 @@ impl EngineRuntime {
                 if let Some(err) = error {
                     self.state.push_notice(
                         NoticeLevel::Error,
-                        format!("Password update rejected ({}): {}", err.error_id, err.error_msg),
+                        format!(
+                            "Password update rejected ({}): {}",
+                            err.error_id, err.error_msg
+                        ),
                     );
                 } else {
                     if let Some(login) = &self.pending_login
@@ -1066,10 +1196,14 @@ impl EngineRuntime {
                 error,
                 ..
             } => {
+                self.finish_in_flight_query(QueuedQuery::SettlementInfo, is_last, error.as_ref());
                 if let Some(err) = error {
                     self.state.push_notice(
                         NoticeLevel::Error,
-                        format!("Settlement query error ({}): {}", err.error_id, err.error_msg),
+                        format!(
+                            "Settlement query error ({}): {}",
+                            err.error_id, err.error_msg
+                        ),
                     );
                     return;
                 }
@@ -1099,7 +1233,10 @@ impl EngineRuntime {
                 if let Some(err) = error {
                     self.state.push_notice(
                         NoticeLevel::Error,
-                        format!("Settlement confirm error ({}): {}", err.error_id, err.error_msg),
+                        format!(
+                            "Settlement confirm error ({}): {}",
+                            err.error_id, err.error_msg
+                        ),
                     );
                     return;
                 }
@@ -1160,6 +1297,7 @@ impl EngineRuntime {
                 error,
                 ..
             } => {
+                self.finish_in_flight_query(QueuedQuery::Instruments, is_last, error.as_ref());
                 if let Some(err) = error {
                     tracing::warn!(error_id = err.error_id, msg = %err.error_msg, "RspQryInstrument error");
                     return;
@@ -1177,7 +1315,13 @@ impl EngineRuntime {
                     );
                 }
             }
-            CtpEvent::RspQryTradingAccount { data, error, .. } => {
+            CtpEvent::RspQryTradingAccount {
+                data,
+                is_last,
+                error,
+                ..
+            } => {
+                self.finish_in_flight_query(QueuedQuery::TradingAccount, is_last, error.as_ref());
                 if let Some(err) = error {
                     tracing::warn!(error_id = err.error_id, msg = %err.error_msg, "RspQryTradingAccount error");
                     return;
@@ -1202,6 +1346,7 @@ impl EngineRuntime {
                 error,
                 ..
             } => {
+                self.finish_in_flight_query(QueuedQuery::Positions, is_last, error.as_ref());
                 if let Some(err) = error {
                     tracing::warn!(error_id = err.error_id, msg = %err.error_msg, "RspQryInvestorPosition error");
                     return;
@@ -1248,6 +1393,7 @@ impl EngineRuntime {
                 error,
                 ..
             } => {
+                self.finish_in_flight_query(QueuedQuery::PositionDetails, is_last, error.as_ref());
                 if let Some(err) = error {
                     tracing::warn!(error_id = err.error_id, msg = %err.error_msg, "RspQryInvestorPositionDetail error");
                     return;
@@ -1273,9 +1419,25 @@ impl EngineRuntime {
                     self.subscribe_new_instruments(&detail_ids);
                 }
             }
-            CtpEvent::RspQryOrder { data, .. } => {
+            CtpEvent::RspQryOrder {
+                data,
+                is_last,
+                error,
+                ..
+            } => {
+                self.finish_in_flight_query(QueuedQuery::Orders, is_last, error.as_ref());
+                if let Some(err) = error {
+                    tracing::warn!(error_id = err.error_id, msg = %err.error_msg, "RspQryOrder error");
+                    return;
+                }
                 if let Some(ord) = data {
                     self.state.ingest_order(ord);
+                }
+                if is_last {
+                    tracing::info!(
+                        orders = self.state.orders.len(),
+                        "Synced orders via RspQryOrder"
+                    );
                 }
             }
             CtpEvent::RspQryTrade {
@@ -1284,6 +1446,7 @@ impl EngineRuntime {
                 error,
                 ..
             } => {
+                self.finish_in_flight_query(QueuedQuery::Trades, is_last, error.as_ref());
                 if let Some(err) = error {
                     tracing::warn!(error_id = err.error_id, msg = %err.error_msg, "RspQryTrade error");
                     return;
@@ -1294,7 +1457,7 @@ impl EngineRuntime {
                 if is_last {
                     let mut traded_ids: Vec<String> = self
                         .state
-                        .trades_by_id
+                        .trades
                         .values()
                         .filter(|t| !t.instrument_id.is_empty())
                         .map(|t| t.instrument_id.clone())
@@ -1349,7 +1512,11 @@ impl EngineRuntime {
                 let traded_inst = trade.instrument_id.clone();
                 let msg = format!(
                     "Filled #{} {} {:?} x{} @ {:.2}",
-                    trade.order_ref, trade.instrument_id, trade.direction, trade.volume, trade.price
+                    trade.order_ref,
+                    trade.instrument_id,
+                    trade.direction,
+                    trade.volume,
+                    trade.price
                 );
                 self.state.ingest_trade(trade);
                 self.subscribe_new_instruments(&[traded_inst]);
@@ -1360,12 +1527,14 @@ impl EngineRuntime {
             }
             CtpEvent::RspOrderInsert {
                 instrument_id,
+                exchange_id,
                 order_ref,
                 error,
                 ..
             }
             | CtpEvent::ErrRtnOrderInsert {
                 instrument_id,
+                exchange_id,
                 order_ref,
                 error,
                 ..
@@ -1379,7 +1548,14 @@ impl EngineRuntime {
                         error_msg = %err.error_msg,
                         "Order rejected by CTP"
                     );
-                    if let Some(o) = self.state.orders_by_ref.get_mut(&order_ref) {
+                    let key = make_order_key(
+                        self.state.front_id,
+                        self.state.session_id,
+                        &order_ref,
+                        &exchange_id,
+                        None,
+                    );
+                    if let Some(o) = self.state.orders.get_mut(&key) {
                         o.status = OrderStatus::Rejected;
                         o.status_msg = format!("[{}] {}", err.error_id, err.error_msg);
                     }
@@ -1541,7 +1717,7 @@ mod tests {
         assert!(!rt.subscribed_instruments.contains("m2509"));
 
         // Submit an aggressive Counterparty Buy order on rb2510 through core order_engine + SimCtpGateway.
-        let trades_before = rt.state.trades_by_id.len();
+        let trades_before = rt.state.trades.len();
         rt.handle_command(EngineCommand::SubmitOrder(OrderSubmitCommand {
             client_token: 42,
             instrument_id: "rb2510".to_owned(),
@@ -1671,10 +1847,17 @@ mod tests {
         let store_ref = store.clone();
         struct SharedStore(Arc<rapier_core::MemoryCredentialStore>);
         impl CredentialStore for SharedStore {
-            fn load(&self, broker_id: &str) -> Result<Option<SavedCredentials>, rapier_core::CoreError> {
+            fn load(
+                &self,
+                broker_id: &str,
+            ) -> Result<Option<SavedCredentials>, rapier_core::CoreError> {
                 self.0.load(broker_id)
             }
-            fn save(&self, broker_id: &str, creds: &SavedCredentials) -> Result<(), rapier_core::CoreError> {
+            fn save(
+                &self,
+                broker_id: &str,
+                creds: &SavedCredentials,
+            ) -> Result<(), rapier_core::CoreError> {
                 self.0.save(broker_id, creds)
             }
             fn delete(&self, broker_id: &str) -> Result<(), rapier_core::CoreError> {
@@ -1715,7 +1898,9 @@ mod tests {
             broker_id: "9999".to_owned(),
         });
         let snap1 = rt.state.build_snapshot();
-        let loaded = snap1.loaded_credentials.expect("loaded_credentials should be populated");
+        let loaded = snap1
+            .loaded_credentials
+            .expect("loaded_credentials should be populated");
         assert_eq!(loaded.broker_id, "9999");
         assert_eq!(loaded.credentials, Some(creds));
 
@@ -1755,5 +1940,206 @@ mod tests {
         let cleared = snap2.loaded_credentials.unwrap();
         assert!(cleared.seq > loaded.seq);
         assert_eq!(cleared.credentials, None);
+    }
+
+    #[test]
+    fn zero_volume_positions_are_hidden_and_partial_yd_closes_stay_accurate() {
+        use rapier_ctp_bridge::events::InvestorPositionInfo;
+        use rapier_ctp_bridge::types::{CtpPosiDirection, CtpPositionDate};
+
+        let mut state = EngineState::new();
+        let base_pos = |inst: &str,
+                        pos_date: CtpPositionDate,
+                        position: i32,
+                        today_position: i32,
+                        yd_position: i32| InvestorPositionInfo {
+            instrument_id: inst.to_owned(),
+            exchange_id: "SHFE".to_owned(),
+            broker_id: "9999".to_owned(),
+            investor_id: "123456".to_owned(),
+            posi_direction: CtpPosiDirection::Long,
+            hedge_flag: CtpHedgeFlag::Speculation,
+            position_date: pos_date,
+            yd_position,
+            position,
+            today_position,
+            long_frozen: 0,
+            short_frozen: 0,
+            open_volume: today_position,
+            close_volume: 0,
+            position_cost: 0.0,
+            open_cost: f64::from(position.max(0)) * 3500.0,
+            use_margin: 0.0,
+            frozen_margin: 0.0,
+            frozen_commission: 0.0,
+            commission: 0.0,
+            close_profit: 0.0,
+            position_profit: 0.0,
+            pre_settlement_price: 3500.0,
+            settlement_price: 3500.0,
+            trading_day: "20261231".to_owned(),
+        };
+
+        // 1. Fully closed yesterday position still carries static yd_position = 3, position = 0 -> must be hidden.
+        state.ingest_position(base_pos("rb2510", CtpPositionDate::History, 0, 0, 3));
+        assert!(state.position_summaries.is_empty());
+
+        // 2. Partially closed yesterday position: position = 2 remaining out of start-of-day yd_position = 5.
+        state.ingest_position(base_pos("au2506", CtpPositionDate::History, 2, 0, 5));
+        let au = state.position_summary("au2506", Direction::Buy).unwrap();
+        assert_eq!(au.total_volume, 2);
+        assert_eq!(au.yesterday_volume, 2);
+        assert_eq!(au.today_volume, 0);
+
+        // 3. Merged row carrying both today and yesterday lots under PositionDate::Today.
+        state.ingest_position(base_pos("cu2507", CtpPositionDate::Today, 4, 1, 3));
+        let cu = state.position_summary("cu2507", Direction::Buy).unwrap();
+        assert_eq!(cu.total_volume, 4);
+        assert_eq!(cu.today_volume, 1);
+        assert_eq!(cu.yesterday_volume, 3);
+
+        // 4. Snapshot defense-in-depth hides any mutated 0-volume row.
+        state
+            .position_summaries
+            .get_mut(&("au2506".to_owned(), 0))
+            .unwrap()
+            .total_volume = 0;
+        let snap = state.build_snapshot();
+        assert_eq!(snap.position_summaries.len(), 1);
+        assert_eq!(snap.position_summaries[0].instrument_id, "cu2507");
+    }
+
+    #[test]
+    fn cross_session_orders_do_not_collide_and_sort_chronologically_across_night_and_day() {
+        use rapier_ctp_bridge::events::OrderInfo;
+        use rapier_ctp_bridge::types::CtpOrderStatus;
+
+        let mut state = EngineState::new();
+        let make_order =
+            |front_id: i32, session_id: i32, order_ref: &str, sys_id: &str, insert_time: &str| {
+                OrderInfo {
+                    broker_id: "9999".to_owned(),
+                    investor_id: "123456".to_owned(),
+                    instrument_id: "rb2510".to_owned(),
+                    exchange_id: "SHFE".to_owned(),
+                    order_ref: order_ref.to_owned(),
+                    order_sys_id: sys_id.to_owned(),
+                    order_local_id: String::new(),
+                    order_price_type: CtpOrderPriceType::LimitPrice,
+                    direction: CtpDirection::Buy,
+                    offset_flag: rapier_ctp_bridge::CtpOffsetFlag::Open,
+                    hedge_flag: CtpHedgeFlag::Speculation,
+                    limit_price: 3450.0,
+                    volume_total_original: 1,
+                    volume_traded: 0,
+                    volume_total: 1,
+                    order_status: CtpOrderStatus::NoTradeQueueing,
+                    front_id,
+                    session_id,
+                    request_id: 0,
+                    trading_day: "20261231".to_owned(),
+                    insert_date: "20261231".to_owned(),
+                    insert_time: insert_time.to_owned(),
+                    update_time: String::new(),
+                    cancel_time: String::new(),
+                    status_msg: "Working".to_owned(),
+                }
+            };
+
+        // Four orders across evening, post-midnight, morning, and afternoon sharing the same order_ref "1"
+        state.ingest_order(make_order(1, 100, "1", "1001", "21:05:00"));
+        state.ingest_order(make_order(1, 101, "1", "1002", "00:15:00"));
+        state.ingest_order(make_order(2, 200, "1", "1003", "09:02:00"));
+        state.ingest_order(make_order(2, 201, " 1 ", " 1004 ", "14:55:00"));
+
+        let snap = state.build_snapshot();
+        assert_eq!(snap.all_orders.len(), 4);
+        assert_eq!(snap.active_orders.len(), 4);
+        let times: Vec<&str> = snap
+            .all_orders
+            .iter()
+            .map(|o| o.insert_time.as_str())
+            .collect();
+        assert_eq!(times, vec!["14:55:00", "09:02:00", "00:15:00", "21:05:00"]);
+
+        // Update existing order via RspQryOrder carrying the same exchange + order_sys_id (different front/session zeroed)
+        state.ingest_order(make_order(0, 0, "", "1002", "00:15:00"));
+        let snap2 = state.build_snapshot();
+        assert_eq!(snap2.all_orders.len(), 4);
+    }
+
+    #[test]
+    fn trades_dedup_per_exchange_and_direction_and_sort_chronologically() {
+        use rapier_ctp_bridge::events::TradeInfo;
+
+        let mut state = EngineState::new();
+        let make_trade =
+            |exchange: &str, trade_id: &str, dir: CtpDirection, trade_time: &str| TradeInfo {
+                broker_id: "9999".to_owned(),
+                investor_id: "123456".to_owned(),
+                instrument_id: "rb2510".to_owned(),
+                exchange_id: exchange.to_owned(),
+                order_ref: " 1 ".to_owned(),
+                order_sys_id: "100".to_owned(),
+                trade_id: trade_id.to_owned(),
+                direction: dir,
+                offset_flag: rapier_ctp_bridge::CtpOffsetFlag::Open,
+                hedge_flag: CtpHedgeFlag::Speculation,
+                price: 3450.0,
+                volume: 1,
+                trading_day: "20261231".to_owned(),
+                trade_date: "20261231".to_owned(),
+                trade_time: trade_time.to_owned(),
+            };
+
+        // Self-trade on SHFE (same trade_id on Buy and Sell) + evening/post-midnight/day trades
+        state.ingest_trade(make_trade("SHFE", " 500 ", CtpDirection::Buy, "21:10:00"));
+        state.ingest_trade(make_trade("SHFE", "500", CtpDirection::Sell, "21:10:00"));
+        state.ingest_trade(make_trade("DCE", "500", CtpDirection::Buy, "01:05:00"));
+        state.ingest_trade(make_trade("SHFE", "501", CtpDirection::Buy, "09:30:00"));
+
+        // Duplicate Buy on SHFE trade_id "500" must overwrite in place, not duplicate
+        state.ingest_trade(make_trade("SHFE", "500", CtpDirection::Buy, "21:10:00"));
+
+        let snap = state.build_snapshot();
+        assert_eq!(snap.trades.len(), 4);
+        assert_eq!(snap.trades[0].trade_time, "09:30:00");
+        assert_eq!(snap.trades[1].trade_time, "01:05:00");
+        assert_eq!(snap.trades[2].trade_time, "21:10:00");
+        assert_eq!(snap.trades[3].trade_time, "21:10:00");
+    }
+
+    #[test]
+    fn query_queue_retries_on_ctp_error_90_and_serializes_in_flight() {
+        let mut rt = EngineRuntime::new_with_credential_store(
+            &AppConfig::default(),
+            Box::new(rapier_core::MemoryCredentialStore::new()),
+        );
+        rt.in_flight_query = Some((QueuedQuery::Orders, Instant::now()));
+
+        rt.handle_ctp_event(CtpEvent::RspQryOrder {
+            data: None,
+            request_id: 1,
+            is_last: true,
+            error: Some(rapier_ctp_bridge::CtpErrorInfo {
+                error_id: 90,
+                error_msg: "CTP:查询未就绪，请稍后重试".to_owned(),
+            }),
+        });
+
+        assert!(rt.in_flight_query.is_none());
+        assert_eq!(rt.query_queue.front(), Some(&QueuedQuery::Orders));
+        assert_eq!(rt.query_retries.get(&QueuedQuery::Orders), Some(&1));
+
+        // Successful completion clears retry counter and in-flight slot
+        rt.in_flight_query = Some((QueuedQuery::Orders, Instant::now()));
+        rt.handle_ctp_event(CtpEvent::RspQryOrder {
+            data: None,
+            request_id: 2,
+            is_last: true,
+            error: None,
+        });
+        assert!(rt.in_flight_query.is_none());
+        assert!(!rt.query_retries.contains_key(&QueuedQuery::Orders));
     }
 }

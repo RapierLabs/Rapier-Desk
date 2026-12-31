@@ -85,14 +85,12 @@ pub fn parse_ctp_shanghai_datetime(
         )));
     }
 
-    let date = NaiveDate::parse_from_str(action_day.trim(), "%Y%m%d").map_err(|_| {
-        CoreError::InvalidSessionTime(format!("invalid action_day '{action_day}'"))
-    })?;
+    let date = NaiveDate::parse_from_str(action_day.trim(), "%Y%m%d")
+        .map_err(|_| CoreError::InvalidSessionTime(format!("invalid action_day '{action_day}'")))?;
     let base_time = NaiveTime::parse_from_str(update_time.trim(), "%H:%M:%S").map_err(|_| {
         CoreError::InvalidSessionTime(format!("invalid update_time '{update_time}'"))
     })?;
-    let time_with_ms = base_time
-        + chrono::Duration::milliseconds(i64::from(update_millisec));
+    let time_with_ms = base_time + chrono::Duration::milliseconds(i64::from(update_millisec));
     let naive_dt = NaiveDateTime::new(date, time_with_ms);
 
     ASIA_SHANGHAI

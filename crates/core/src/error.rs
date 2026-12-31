@@ -21,7 +21,9 @@ pub enum CoreError {
         instrument_id: String,
     },
 
-    #[error("insufficient closeable position for {instrument_id}: requested {requested}, available {available}")]
+    #[error(
+        "insufficient closeable position for {instrument_id}: requested {requested}, available {available}"
+    )]
     InsufficientPosition {
         instrument_id: String,
         requested: i32,

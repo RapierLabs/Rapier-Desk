@@ -25,6 +25,9 @@ tabs.col.exchange:
 tabs.col.direction:
   zh-CN: "方向"
   en: "Dir"
+tabs.col.long_short:
+  zh-CN: "多空"
+  en: "Side"
 tabs.col.long_total:
   zh-CN: "多总"
   en: "Long"
@@ -61,6 +64,9 @@ tabs.col.frozen:
 tabs.col.avg_open:
   zh-CN: "开仓均价"
   en: "Avg Open"
+tabs.col.avg_position_price:
+  zh-CN: "持仓均价"
+  en: "Avg Price"
 tabs.col.last:
   zh-CN: "最新价"
   en: "Last"

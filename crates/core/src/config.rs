@@ -48,10 +48,7 @@ pub fn resolve_platform_app_data_dir(platform: PlatformKind, home_or_base: &Path
             .join("Library")
             .join("Application Support")
             .join(APP_DIR_NAME),
-        PlatformKind::Linux => home_or_base
-            .join(".local")
-            .join("share")
-            .join(APP_DIR_NAME),
+        PlatformKind::Linux => home_or_base.join(".local").join("share").join(APP_DIR_NAME),
         PlatformKind::Windows => home_or_base
             .join("AppData")
             .join("Roaming")
@@ -187,6 +184,8 @@ pub struct AppConfig {
     pub confirm_order_entry: bool,
     #[serde(default = "default_true")]
     pub confirm_quick_actions: bool,
+    #[serde(default = "default_true")]
+    pub close_to_background: bool,
     #[serde(default)]
     pub last_broker_id: Option<String>,
     #[serde(default)]
@@ -228,6 +227,7 @@ impl Default for AppConfig {
             auto_offset_priority: AutoOffsetPriority::CloseYesterdayFirst,
             confirm_order_entry: false,
             confirm_quick_actions: true,
+            close_to_background: true,
             last_broker_id: None,
             last_server_name: None,
             brokers_xml_path: None,
@@ -250,8 +250,9 @@ impl AppConfig {
     /// Serialize to a string in the requested format.
     pub fn to_string_format(&self, format: ConfigFormat) -> Result<String, CoreError> {
         match format {
-            ConfigFormat::Toml => toml::to_string_pretty(self)
-                .map_err(|e| CoreError::ConfigSerialize(e.to_string())),
+            ConfigFormat::Toml => {
+                toml::to_string_pretty(self).map_err(|e| CoreError::ConfigSerialize(e.to_string()))
+            }
             ConfigFormat::Json => serde_json::to_string_pretty(self)
                 .map_err(|e| CoreError::ConfigSerialize(e.to_string())),
         }

@@ -224,8 +224,8 @@ pub fn parse_brokers_xml_bytes(raw: &[u8]) -> Result<Vec<BrokerConfig>, CoreErro
     let bytes = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
     let header_len = bytes.len().min(256);
     let header_ascii = String::from_utf8_lossy(&bytes[..header_len]).to_ascii_lowercase();
-    let declared_gb = header_ascii.contains("encoding=\"gb")
-        || header_ascii.contains("encoding='gb");
+    let declared_gb =
+        header_ascii.contains("encoding=\"gb") || header_ascii.contains("encoding='gb");
 
     if !declared_gb && let Ok(utf8) = std::str::from_utf8(bytes) {
         return parse_brokers_xml(utf8);

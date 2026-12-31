@@ -92,6 +92,16 @@ if [[ ! -s "${RESOURCES_DIR}/AppIcon.icns" ]]; then
   exit 1
 fi
 
+if [[ "${GITHUB_ACTIONS:-false}" != "true" && "${CI:-false}" != "true" ]]; then
+  LOCAL_BROKER_XML="${RAPIER_LOCAL_BROKER_XML:-${REPO_ROOT}/assets/broker.xml}"
+  if [[ -f "${LOCAL_BROKER_XML}" ]]; then
+    echo "==> Bundling local broker.xml into Contents/Resources/broker.xml..."
+    cp "${LOCAL_BROKER_XML}" "${RESOURCES_DIR}/broker.xml"
+  else
+    echo "==> No local broker.xml found at ${LOCAL_BROKER_XML}; skipping."
+  fi
+fi
+
 echo "==> Writing Info.plist..."
 cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

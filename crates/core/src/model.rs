@@ -246,7 +246,8 @@ impl Tick {
     pub fn sync_top_of_book(&mut self) {
         if !is_valid_market_price(self.bids[0].price) && is_valid_market_price(self.bid_price1) {
             self.bids[0] = DepthLevel::new(self.bid_price1, self.bid_volume1);
-        } else if !is_valid_market_price(self.bid_price1) && is_valid_market_price(self.bids[0].price)
+        } else if !is_valid_market_price(self.bid_price1)
+            && is_valid_market_price(self.bids[0].price)
         {
             self.bid_price1 = self.bids[0].price;
             self.bid_volume1 = self.bids[0].volume;
@@ -254,7 +255,8 @@ impl Tick {
 
         if !is_valid_market_price(self.asks[0].price) && is_valid_market_price(self.ask_price1) {
             self.asks[0] = DepthLevel::new(self.ask_price1, self.ask_volume1);
-        } else if !is_valid_market_price(self.ask_price1) && is_valid_market_price(self.asks[0].price)
+        } else if !is_valid_market_price(self.ask_price1)
+            && is_valid_market_price(self.asks[0].price)
         {
             self.ask_price1 = self.asks[0].price;
             self.ask_volume1 = self.asks[0].volume;

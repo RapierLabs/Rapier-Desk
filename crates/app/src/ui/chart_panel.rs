@@ -101,7 +101,11 @@ struct PlotLayout {
 impl PlotLayout {
     fn compute(bounds: Bounds<Pixels>, show_left_pct_axis: bool) -> Self {
         let pad_top = px(10.0);
-        let pad_left = if show_left_pct_axis { px(58.0) } else { px(10.0) };
+        let pad_left = if show_left_pct_axis {
+            px(58.0)
+        } else {
+            px(10.0)
+        };
         let right_axis_w = px(68.0);
         let time_axis_h = px(20.0);
         let gap_main_vol = px(8.0);
@@ -190,7 +194,11 @@ pub fn render_chart_panel(
             this.chart_pan_offset = 0;
             cx.notify();
         }))
-        .children(PERIOD_TABS.iter().map(|&(_, key)| Tab::new().label(t!(key).into_owned())));
+        .children(
+            PERIOD_TABS
+                .iter()
+                .map(|&(_, key)| Tab::new().label(t!(key).into_owned())),
+        );
 
     let top_bar = div()
         .flex()
@@ -244,17 +252,19 @@ pub fn render_chart_panel(
                 .items_center()
                 .gap(px(6.0))
                 .child(period_tabs)
-                .children((app.chart_pan_offset > 0 || app.chart_visible_bars != 80).then(|| {
-                    Button::new("btn-chart-reset")
-                        .outline()
-                        .xsmall()
-                        .label(t!("chart.reset_view").into_owned())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.chart_pan_offset = 0;
-                            this.chart_visible_bars = 80;
-                            cx.notify();
-                        }))
-                })),
+                .children(
+                    (app.chart_pan_offset > 0 || app.chart_visible_bars != 80).then(|| {
+                        Button::new("btn-chart-reset")
+                            .outline()
+                            .xsmall()
+                            .label(t!("chart.reset_view").into_owned())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.chart_pan_offset = 0;
+                                this.chart_visible_bars = 80;
+                                cx.notify();
+                            }))
+                    }),
+                ),
         );
 
     let Some(series) = series_opt else {
@@ -448,7 +458,12 @@ fn render_hud_strip(data: &ChartRenderData, bounds: Option<Bounds<Pixels>>) -> A
                 theme.text_primary
             };
             strip = strip
-                .child(hud_kv(&t!("chart.hud.time"), &pt.label, theme.text_primary, theme))
+                .child(hud_kv(
+                    &t!("chart.hud.time"),
+                    &pt.label,
+                    theme.text_primary,
+                    theme,
+                ))
                 .child(hud_kv(
                     &t!("chart.hud.price"),
                     &format_price(pt.price, data.price_tick),
@@ -493,7 +508,12 @@ fn render_hud_strip(data: &ChartRenderData, bounds: Option<Bounds<Pixels>>) -> A
             0.0
         };
         strip = strip
-            .child(hud_kv(&t!("chart.hud.time"), &bar.label, theme.text_primary, theme))
+            .child(hud_kv(
+                &t!("chart.hud.time"),
+                &bar.label,
+                theme.text_primary,
+                theme,
+            ))
             .child(hud_kv(
                 &t!("chart.hud.open"),
                 &format_price(bar.open, data.price_tick),
@@ -721,7 +741,10 @@ fn paint_timeshare(
             cx,
             font,
             &pct_label,
-            point(layout.main.origin.x - layout.left_axis_width + px(6.0), y_px - px(6.0)),
+            point(
+                layout.main.origin.x - layout.left_axis_width + px(6.0),
+                y_px - px(6.0),
+            ),
             px(10.0),
             label_color.into(),
         );
@@ -778,13 +801,27 @@ fn paint_timeshare(
         let avg_points: Vec<Point<Pixels>> = pts
             .iter()
             .enumerate()
-            .map(|(i, p)| point(x_for(i), px(y_scale.tick(&p.avg_price).unwrap_or(main_bottom))))
+            .map(|(i, p)| {
+                point(
+                    x_for(i),
+                    px(y_scale.tick(&p.avg_price).unwrap_or(main_bottom)),
+                )
+            })
             .collect();
         paint_polyline(window, &avg_points, px(1.4), theme.accent_amber.into());
     }
 
     // Sparse X-axis time labels
-    paint_time_axis_labels(layout, n, |i| pts[i].label.as_str(), x_for, theme, font, window, cx);
+    paint_time_axis_labels(
+        layout,
+        n,
+        |i| pts[i].label.as_str(),
+        x_for,
+        theme,
+        font,
+        window,
+        cx,
+    );
 
     // Crosshair on hover
     if let Some(hover) = data.hover_pos
@@ -912,7 +949,10 @@ fn paint_candlesticks(
         let body_top = y_open.min(y_close);
         let body_h = (y_open - y_close).abs().max(px(1.5));
         window.paint_quad(fill(
-            Bounds::new(point(cx_px - candle_w * 0.5, body_top), size(candle_w, body_h)),
+            Bounds::new(
+                point(cx_px - candle_w * 0.5, body_top),
+                size(candle_w, body_h),
+            ),
             color,
         ));
 
@@ -1009,11 +1049,12 @@ fn paint_candlesticks(
         let rel = (f32::from(hover.x - layout.main.origin.x) / plot_w.max(1.0)).clamp(0.0, 0.9999);
         let local_i = ((rel * (count as f32)).floor() as usize).min(count - 1);
         let snap_x = x_center(local_i);
-        let snap_y = hover
-            .y
-            .clamp(layout.main.origin.y, layout.main.origin.y + layout.main.size.height);
-        let y_ratio = f32::from(snap_y - layout.main.origin.y)
-            / f32::from(layout.main.size.height).max(1.0);
+        let snap_y = hover.y.clamp(
+            layout.main.origin.y,
+            layout.main.origin.y + layout.main.size.height,
+        );
+        let y_ratio =
+            f32::from(snap_y - layout.main.origin.y) / f32::from(layout.main.size.height).max(1.0);
         let cursor_price = y_max - (y_max - y_min) * f64::from(y_ratio);
         paint_crosshair(
             layout,
@@ -1217,6 +1258,8 @@ fn paint_text(
         underline: None,
         strikethrough: None,
     };
-    let shaped = window.text_system().shape_line(shared, font_size, &[run], None);
+    let shaped = window
+        .text_system()
+        .shape_line(shared, font_size, &[run], None);
     let _ = shaped.paint(origin, font_size * 1.2, TextAlign::Left, None, window, cx);
 }

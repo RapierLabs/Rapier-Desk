@@ -36,7 +36,12 @@ impl TicketPricingMode {
         }
     }
 
-    pub fn to_core_mode(self, limit_price: Option<f64>, fallback: f64, price_tick: f64) -> PricingMode {
+    pub fn to_core_mode(
+        self,
+        limit_price: Option<f64>,
+        fallback: f64,
+        price_tick: f64,
+    ) -> PricingMode {
         match self {
             Self::Counterparty => PricingMode::Counterparty,
             Self::Queue => PricingMode::Queue,
@@ -96,8 +101,13 @@ pub enum SessionPhase {
     Connecting,
     Authenticating,
     LoggingIn,
-    PasswordChangeRequired { reason: String },
-    SettlementPending { content: String, trading_day: String },
+    PasswordChangeRequired {
+        reason: String,
+    },
+    SettlementPending {
+        content: String,
+        trading_day: String,
+    },
     Ready,
 }
 
@@ -240,7 +250,10 @@ pub enum EngineCommand {
     Disconnect,
     SubmitOrder(OrderSubmitCommand),
     CancelOrder {
+        front_id: i32,
+        session_id: i32,
         order_ref: String,
+        order_sys_id: String,
     },
     CancelByContract {
         instrument_id: String,

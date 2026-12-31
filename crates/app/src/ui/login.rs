@@ -104,12 +104,7 @@ impl SelectItem for BrokerOption {
                     .font_weight(FontWeight::MEDIUM)
                     .child(self.broker_name.clone()),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child(meta),
-            )
+            .child(div().text_xs().text_color(theme.text_muted).child(meta))
     }
 }
 
@@ -136,6 +131,8 @@ fn field_group(label: &str, control: impl IntoElement, theme: &ThemePalette) -> 
     div()
         .flex()
         .flex_col()
+        .w_full()
+        .min_w_0()
         .gap(px(5.0))
         .child(
             div()
@@ -248,33 +245,41 @@ pub fn render_login_screen(
         .child(
             div()
                 .flex()
+                .w_full()
+                .min_w_0()
                 .gap(px(12.0))
-                .child(div().flex_1().child(field_group(
-                    &t!("login.user_id"),
-                    Input::new(&app.user_id_input)
-                        .cleanable(true)
-                        .content_type(InputContentType::Username),
-                    &theme,
-                )))
-                .child(div().flex_1().child(field_group(
-                    &t!("login.password"),
-                    Input::new(&app.password_input)
-                        .mask_toggle()
-                        .content_type(InputContentType::Password),
-                    &theme,
-                ))),
+                .child(
+                    div().flex_1().min_w_0().child(field_group(
+                        &t!("login.user_id"),
+                        Input::new(&app.user_id_input)
+                            .cleanable(true)
+                            .content_type(InputContentType::Username),
+                        &theme,
+                    )),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(field_group(
+                        &t!("login.password"),
+                        Input::new(&app.password_input)
+                            .mask_toggle()
+                            .content_type(InputContentType::Password),
+                        &theme,
+                    )),
+                ),
         )
         // Second row: AuthCode & AppID (gpui-kit Input)
         .child(
             div()
                 .flex()
+                .w_full()
+                .min_w_0()
                 .gap(px(12.0))
-                .child(div().flex_1().child(field_group(
+                .child(div().flex_1().min_w_0().child(field_group(
                     &t!("login.auth_code"),
                     Input::new(&app.auth_code_input).cleanable(true),
                     &theme,
                 )))
-                .child(div().flex_1().child(field_group(
+                .child(div().flex_1().min_w_0().child(field_group(
                     &t!("login.app_id"),
                     Input::new(&app.app_id_input).cleanable(true),
                     &theme,
@@ -286,6 +291,8 @@ pub fn render_login_screen(
                 .flex()
                 .items_center()
                 .justify_between()
+                .w_full()
+                .min_w_0()
                 .gap(px(8.0))
                 .child(
                     Checkbox::new("chk-remember-credentials")
@@ -299,13 +306,15 @@ pub fn render_login_screen(
                         })),
                 )
                 .children(app.has_saved_credentials.then(|| {
-                    Button::new("btn-clear-saved-credentials")
-                        .ghost()
-                        .xsmall()
-                        .label(t!("login.clear_saved_credentials").into_owned())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.clear_saved_credentials(window, cx);
-                        }))
+                    div().flex_shrink_0().child(
+                        Button::new("btn-clear-saved-credentials")
+                            .ghost()
+                            .xsmall()
+                            .label(t!("login.clear_saved_credentials").into_owned())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.clear_saved_credentials(window, cx);
+                            })),
+                    )
                 })),
         )
         .child(div().h(px(1.0)).w_full().bg(theme.border))
@@ -314,30 +323,41 @@ pub fn render_login_screen(
             div()
                 .flex()
                 .flex_col()
+                .w_full()
+                .min_w_0()
                 .gap(px(8.0))
                 .child(
                     div()
                         .flex()
+                        .w_full()
+                        .min_w_0()
                         .gap(px(10.0))
-                        .child(div().flex_1().child(field_group(
-                            &t!("login.broker_label", count = total_brokers),
-                            Select::new(&app.broker_select)
-                                .placeholder(t!("login.broker_placeholder").into_owned())
-                                .search_placeholder(
-                                    t!("login.broker_search_placeholder").into_owned(),
-                                )
-                                .menu_max_h(px(260.0)),
-                            &theme,
-                        )))
-                        .child(div().w(px(148.0)).child(field_group(
-                            &t!("login.server_label"),
-                            Select::new(&app.server_select)
-                                .placeholder(t!("login.server_placeholder").into_owned()),
-                            &theme,
-                        ))),
+                        .child(
+                            div().flex_1().min_w_0().child(field_group(
+                                &t!("login.broker_label", count = total_brokers),
+                                Select::new(&app.broker_select)
+                                    .placeholder(t!("login.broker_placeholder").into_owned())
+                                    .search_placeholder(
+                                        t!("login.broker_search_placeholder").into_owned(),
+                                    )
+                                    .menu_max_h(px(260.0)),
+                                &theme,
+                            )),
+                        )
+                        .child(
+                            div().w(px(148.0)).flex_shrink_0().child(field_group(
+                                &t!("login.server_label"),
+                                Select::new(&app.server_select)
+                                    .placeholder(t!("login.server_placeholder").into_owned()),
+                                &theme,
+                            )),
+                        ),
                 )
                 .child(
                     div()
+                        .w_full()
+                        .overflow_hidden()
+                        .truncate()
                         .text_xs()
                         .text_color(theme.text_muted)
                         .child(
@@ -355,26 +375,31 @@ pub fn render_login_screen(
             div()
                 .flex()
                 .items_end()
+                .w_full()
+                .min_w_0()
                 .gap(px(8.0))
-                .child(div().flex_1().child(field_group(
+                .child(div().flex_1().min_w_0().child(field_group(
                     &t!("login.brokers_xml_label"),
                     Input::new(&app.brokers_xml_input).small(),
                     &theme,
                 )))
                 .child(
-                    Button::new("btn-load-brokers-xml")
-                        .outline()
-                        .small()
-                        .label(t!("login.reload_brokers").into_owned())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let path = this.brokers_xml_input.read(cx).value().trim().to_owned();
-                            if !path.is_empty() {
-                                this.config.brokers_xml_path = Some(PathBuf::from(&path));
-                                this.persist_config_async();
-                                this.send_cmd(EngineCommand::LoadBrokersXml { path });
-                                cx.notify();
-                            }
-                        })),
+                    div().flex_shrink_0().child(
+                        Button::new("btn-load-brokers-xml")
+                            .outline()
+                            .small()
+                            .label(t!("login.reload_brokers").into_owned())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let path =
+                                    this.brokers_xml_input.read(cx).value().trim().to_owned();
+                                if !path.is_empty() {
+                                    this.config.brokers_xml_path = Some(PathBuf::from(&path));
+                                    this.persist_config_async();
+                                    this.send_cmd(EngineCommand::LoadBrokersXml { path });
+                                    cx.notify();
+                                }
+                            })),
+                    ),
                 ),
         )
         .children(app.snapshot.last_notice.as_ref().map(|n| {
@@ -492,8 +517,7 @@ pub fn render_password_change_modal(
                         .label(t!("login.pwd_modal.submit").into_owned())
                         .on_click(cx.listener(|this, _, _, cx| {
                             let old_password = this.password_input.read(cx).value().to_string();
-                            let new_password =
-                                this.new_password_input.read(cx).value().to_string();
+                            let new_password = this.new_password_input.read(cx).value().to_string();
                             this.send_cmd(EngineCommand::SubmitPasswordChange {
                                 old_password,
                                 new_password,
@@ -513,10 +537,7 @@ pub fn render_password_change_modal(
         .into_any_element()
 }
 
-pub fn render_settlement_modal(
-    app: &RapierDeskApp,
-    cx: &mut Context<RapierDeskApp>,
-) -> AnyElement {
+pub fn render_settlement_modal(app: &RapierDeskApp, cx: &mut Context<RapierDeskApp>) -> AnyElement {
     let theme = Theme::current();
     let (trading_day, content) = match &app.snapshot.phase {
         SessionPhase::SettlementPending {

@@ -146,17 +146,13 @@ fn render_top_account_strip(
                         .bg(theme.bg_input)
                         .border_1()
                         .border_color(theme.border)
-                        .child(
-                            div()
-                                .w(px(7.0))
-                                .h(px(7.0))
-                                .rounded(px(4.0))
-                                .bg(if acc_ui.td_connected && acc_ui.md_connected {
-                                    theme.down_green
-                                } else {
-                                    theme.up_red
-                                }),
-                        )
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(
+                            if acc_ui.td_connected && acc_ui.md_connected {
+                                theme.down_green
+                            } else {
+                                theme.up_red
+                            },
+                        ))
                         .child(
                             div()
                                 .text_xs()
@@ -245,15 +241,9 @@ fn render_top_account_strip(
                                 .text_color(theme.text_primary)
                                 .child(format!("{clock} CST")),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .child(
-                                    t!("workspace.trading_day_short", day = &acc.trading_day)
-                                        .into_owned(),
-                                ),
-                        ),
+                        .child(div().text_xs().text_color(theme.text_muted).child(
+                            t!("workspace.trading_day_short", day = &acc.trading_day).into_owned(),
+                        )),
                 )
                 .child(
                     Button::new("btn-top-toggle-theme")
