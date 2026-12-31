@@ -63,6 +63,35 @@ echo "==> Bundling SFIT CTP macOS frameworks..."
 ditto "${REPO_ROOT}/vendor/macos/thosttraderapi_se.framework" "${FRAMEWORKS_DIR}/thosttraderapi_se.framework"
 ditto "${REPO_ROOT}/vendor/macos/thostmduserapi_se.framework" "${FRAMEWORKS_DIR}/thostmduserapi_se.framework"
 
+echo "==> Bundling AppIcon.icns..."
+ICON_TMP_DIR=""
+if command -v rsvg-convert >/dev/null 2>&1 && [[ -f "${REPO_ROOT}/assets/icon.svg" ]]; then
+  ICON_TMP_DIR="$(mktemp -d)"
+  ICONSET_DIR="${ICON_TMP_DIR}/AppIcon.iconset"
+  mkdir -p "${ICONSET_DIR}"
+  rsvg-convert -w 16 -h 16 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_16x16.png"
+  rsvg-convert -w 32 -h 32 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_16x16@2x.png"
+  rsvg-convert -w 32 -h 32 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_32x32.png"
+  rsvg-convert -w 64 -h 64 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_32x32@2x.png"
+  rsvg-convert -w 128 -h 128 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_128x128.png"
+  rsvg-convert -w 256 -h 256 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_128x128@2x.png"
+  rsvg-convert -w 256 -h 256 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_256x256.png"
+  rsvg-convert -w 512 -h 512 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_256x256@2x.png"
+  rsvg-convert -w 512 -h 512 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_512x512.png"
+  rsvg-convert -w 1024 -h 1024 "${REPO_ROOT}/assets/icon.svg" -o "${ICONSET_DIR}/icon_512x512@2x.png"
+  iconutil -c icns "${ICONSET_DIR}" -o "${RESOURCES_DIR}/AppIcon.icns"
+  rm -rf "${ICON_TMP_DIR}"
+elif [[ -f "${REPO_ROOT}/assets/AppIcon.icns" ]]; then
+  cp "${REPO_ROOT}/assets/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+else
+  echo "error: neither rsvg-convert+assets/icon.svg nor assets/AppIcon.icns is available" >&2
+  exit 1
+fi
+if [[ ! -s "${RESOURCES_DIR}/AppIcon.icns" ]]; then
+  echo "error: failed to bundle ${RESOURCES_DIR}/AppIcon.icns" >&2
+  exit 1
+fi
+
 echo "==> Writing Info.plist..."
 cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -77,6 +106,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <string>com.rapierlab.rapier-desk</string>
   <key>CFBundleExecutable</key>
   <string>rapier-desk</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

@@ -21,6 +21,7 @@ fn main() {
         ("linux", "x86_64") => {
             let vendor_dir = workspace_root.join("vendor/linux-x86_64");
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", vendor_dir.display());
+            println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
         }
         ("windows", "x86_64") => {
             let vendor_dir = workspace_root.join("vendor/windows-x86_64");

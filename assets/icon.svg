@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- Squircle clip path -->
+    <clipPath id="squircle-clip">
+      <rect x="88" y="88" width="848" height="848" rx="190" ry="190"/>
+    </clipPath>
+
+    <!-- Background obsidian gradient -->
+    <linearGradient id="bg-grad" x1="120" y1="88" x2="900" y2="936" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#192338"/>
+      <stop offset="48%" stop-color="#0D121D"/>
+      <stop offset="100%" stop-color="#070A10"/>
+    </linearGradient>
+
+    <!-- Inner rim highlight -->
+    <linearGradient id="rim-grad" x1="88" y1="88" x2="936" y2="936" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.48"/>
+      <stop offset="35%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="70%" stop-color="#252D3F" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Ambient glows -->
+    <radialGradient id="glow-cyan" cx="72%" cy="28%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#0284C7" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0B0E14" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="glow-red" cx="38%" cy="64%" r="42%">
+      <stop offset="0%" stop-color="#F23645" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#991B1B" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0B0E14" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="glow-amber" cx="28%" cy="74%" r="28%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0B0E14" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Candlestick gradients (Chinese futures palette: Red = Up, Green = Down) -->
+    <linearGradient id="candle-red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF5A67"/>
+      <stop offset="45%" stop-color="#F23645"/>
+      <stop offset="100%" stop-color="#A81825"/>
+    </linearGradient>
+
+    <linearGradient id="candle-green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="45%" stop-color="#089981"/>
+      <stop offset="100%" stop-color="#065F52"/>
+    </linearGradient>
+
+    <!-- Subtle trendline gradient -->
+    <linearGradient id="trend-grad" x1="200" y1="740" x2="800" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F23645" stop-opacity="0.0"/>
+      <stop offset="30%" stop-color="#F59E0B" stop-opacity="0.35"/>
+      <stop offset="75%" stop-color="#38BDF8" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <!-- Energy slash arc behind blade -->
+    <linearGradient id="slash-grad" x1="-120" y1="80" x2="365" y2="-10" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0"/>
+      <stop offset="38%" stop-color="#38BDF8" stop-opacity="0.35"/>
+      <stop offset="78%" stop-color="#7DD3FC" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <!-- Blade upper & lower bevel facets -->
+    <linearGradient id="blade-upper" x1="-110" y1="-26" x2="375" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="38%" stop-color="#E0F2FE"/>
+      <stop offset="78%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+
+    <linearGradient id="blade-lower" x1="-110" y1="26" x2="375" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="38%" stop-color="#0284C7"/>
+      <stop offset="76%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+
+    <!-- Gold-amber metallic guard gradients -->
+    <linearGradient id="gold-bright" x1="-150" y1="-130" x2="-60" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF3C7"/>
+      <stop offset="32%" stop-color="#FCD34D"/>
+      <stop offset="68%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+
+    <linearGradient id="gold-cup" x1="-130" y1="-78" x2="-68" y2="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="30%" stop-color="#F59E0B"/>
+      <stop offset="75%" stop-color="#C2410C"/>
+      <stop offset="100%" stop-color="#78350F"/>
+    </linearGradient>
+
+    <linearGradient id="gold-cup-inner" x1="-135" y1="-48" x2="-85" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBEB" stop-opacity="0.72"/>
+      <stop offset="45%" stop-color="#F59E0B" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#451A03" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <linearGradient id="grip-grad" x1="-290" y1="-18" x2="-128" y2="18" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="45%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+
+    <!-- Filters -->
+    <filter id="squircle-shadow" x="-12%" y="-10%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#020408" flood-opacity="0.58"/>
+    </filter>
+
+    <filter id="sword-shadow" x="-20%" y="-25%" width="145%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#020617" flood-opacity="0.72"/>
+    </filter>
+
+    <filter id="tip-glow" x="-150%" y="-150%" width="400%" height="400%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="soft-blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+
+  <!-- Outer macOS squircle with subtle elevation shadow -->
+  <rect x="88" y="88" width="848" height="848" rx="190" ry="190" fill="#0B0E14" filter="url(#squircle-shadow)"/>
+
+  <!-- Clipped icon content -->
+  <g clip-path="url(#squircle-clip)">
+    <!-- Base surface + ambient glows -->
+    <rect x="88" y="88" width="848" height="848" fill="url(#bg-grad)"/>
+    <rect x="88" y="88" width="848" height="848" fill="url(#glow-cyan)"/>
+    <rect x="88" y="88" width="848" height="848" fill="url(#glow-red)"/>
+    <rect x="88" y="88" width="848" height="848" fill="url(#glow-amber)"/>
+
+    <!-- Faint technical chart grid -->
+    <g stroke="#94A3B8" stroke-opacity="0.075" stroke-width="2">
+      <line x1="88" y1="264" x2="936" y2="264"/>
+      <line x1="88" y1="432" x2="936" y2="432"/>
+      <line x1="88" y1="600" x2="936" y2="600"/>
+      <line x1="88" y1="768" x2="936" y2="768"/>
+      <line x1="256" y1="88" x2="256" y2="936"/>
+      <line x1="428" y1="88" x2="428" y2="936"/>
+      <line x1="600" y1="88" x2="600" y2="936"/>
+      <line x1="772" y1="88" x2="772" y2="936"/>
+    </g>
+
+    <!-- Diagonal corner crosshair ticks (terminal precision accent) -->
+    <g stroke="#38BDF8" stroke-opacity="0.22" stroke-width="2.5" stroke-linecap="round">
+      <line x1="168" y1="196" x2="208" y2="196"/>
+      <line x1="188" y1="176" x2="188" y2="216"/>
+      <line x1="816" y1="828" x2="856" y2="828"/>
+      <line x1="836" y1="808" x2="836" y2="848"/>
+    </g>
+
+    <!-- Subtle ascending candlesticks (balanced around the diagonal rapier) -->
+    <g opacity="0.92">
+      <!-- Bar 1: Bullish red (bottom-right low support) -->
+      <line x1="252" y1="364" x2="252" y2="578" stroke="#F23645" stroke-width="8" stroke-linecap="round" stroke-opacity="0.72"/>
+      <rect x="224" y="420" width="56" height="96" rx="10" fill="url(#candle-red)" fill-opacity="0.76"/>
+
+      <!-- Bar 2: Pullback teal-green (clearly visible left-mid contrast) -->
+      <line x1="392" y1="262" x2="392" y2="498" stroke="#089981" stroke-width="8" stroke-linecap="round" stroke-opacity="0.86"/>
+      <rect x="364" y="318" width="56" height="114" rx="10" fill="url(#candle-green)" fill-opacity="0.90"/>
+
+      <!-- Bar 3: Bullish red (lower-right mid) -->
+      <line x1="600" y1="454" x2="600" y2="710" stroke="#F23645" stroke-width="8" stroke-linecap="round" stroke-opacity="0.82"/>
+      <rect x="572" y="514" width="56" height="128" rx="10" fill="url(#candle-red)" fill-opacity="0.85"/>
+
+      <!-- Bar 4: Breakout red (right ascent, framing the blade tip) -->
+      <line x1="756" y1="308" x2="756" y2="594" stroke="#FF5A67" stroke-width="8" stroke-linecap="round" stroke-opacity="0.94"/>
+      <rect x="728" y="370" width="56" height="154" rx="10" fill="url(#candle-red)" fill-opacity="0.92"/>
+    </g>
+
+    <!-- Soft rising breakout line -->
+    <path d="M 190 540 C 310 470, 440 440, 560 540 C 655 616, 725 495, 818 282"
+          fill="none" stroke="url(#trend-grad)" stroke-width="4.5" stroke-linecap="round" stroke-opacity="0.45"/>
+
+    <!-- Hero Diagonal Rapier (optically centered, aligned at -45 deg) -->
+    <g transform="translate(518 506) rotate(-45)" filter="url(#sword-shadow)">
+      <!-- Glowing energy slash sweeping along the thrust -->
+      <path d="M -88 12 C 42 64, 212 58, 376 0 C 232 26, 68 20, -88 -8 Z"
+            fill="url(#slash-grad)" filter="url(#soft-blur)" opacity="0.90"/>
+      <path d="M -60 -6 C 72 -58, 228 -52, 376 0 C 228 -28, 76 -26, -60 4 Z"
+            fill="url(#slash-grad)" opacity="0.34"/>
+
+      <!-- Swept knuckle-bow (D-guard arc connecting crossguard to pommel collar) -->
+      <path d="M -120 118 C -152 132, -218 124, -256 88 C -282 62, -292 38, -294 16"
+            fill="none" stroke="url(#gold-bright)" stroke-width="17" stroke-linecap="round"/>
+      <path d="M -120 118 C -152 132, -218 124, -256 88 C -282 62, -292 38, -294 16"
+            fill="none" stroke="#FEF3C7" stroke-width="4" stroke-linecap="round" stroke-opacity="0.65"/>
+
+      <!-- Dual-bevel faceted rapier blade -->
+      <path d="M -108 -24 L 172 -13 L 380 0 L -108 0 Z" fill="url(#blade-upper)"/>
+      <path d="M -108 24 L 172 13 L 380 0 L -108 0 Z" fill="url(#blade-lower)"/>
+
+      <!-- Crisp fuller recess near ricasso -->
+      <path d="M -98 -6 L 100 -2.5 L 122 0 L 100 2.5 L -98 6 Z" fill="#0F172A" fill-opacity="0.16"/>
+
+      <!-- Center specular ridge -->
+      <line x1="-108" y1="0" x2="380" y2="0" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-opacity="0.94"/>
+      <!-- Blade top edge glint -->
+      <path d="M -104 -23 L 172 -12.5 L 380 0" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.72"/>
+
+      <!-- Dark gunmetal wrapped grip -->
+      <rect x="-294" y="-17" width="166" height="34" rx="10" fill="url(#grip-grad)" stroke="#475569" stroke-width="1.5"/>
+      <!-- Diagonal wire-wrap highlights on grip -->
+      <g stroke="#FCD34D" stroke-opacity="0.58" stroke-width="3.5" stroke-linecap="round">
+        <line x1="-270" y1="-15" x2="-252" y2="15"/>
+        <line x1="-242" y1="-15" x2="-224" y2="15"/>
+        <line x1="-214" y1="-15" x2="-196" y2="15"/>
+        <line x1="-186" y1="-15" x2="-168" y2="15"/>
+        <line x1="-158" y1="-15" x2="-140" y2="15"/>
+      </g>
+      <!-- Grip top sheen -->
+      <line x1="-286" y1="-9" x2="-136" y2="-9" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round"/>
+
+      <!-- Pommel collar ring -->
+      <rect x="-300" y="-23" width="16" height="46" rx="5" fill="url(#gold-bright)"/>
+
+      <!-- Faceted gold pommel -->
+      <polygon points="-300,-18 -324,-30 -358,0 -324,30 -300,18" fill="#B45309"/>
+      <polygon points="-300,-18 -324,-30 -358,0 -326,0" fill="url(#gold-bright)"/>
+      <polygon points="-300,0 -326,0 -358,0 -324,30 -300,18" fill="#D97706"/>
+      <line x1="-358" y1="0" x2="-300" y2="0" stroke="#FEF3C7" stroke-width="2" stroke-opacity="0.68"/>
+      <circle cx="-326" cy="-12" r="4" fill="#FFFBEB" fill-opacity="0.82"/>
+
+      <!-- Sculpted gold swept crossguard (S-quillons) -->
+      <path d="M -140 -128 C -106 -112, -104 -46, -124 0 C -142 46, -138 112, -108 128"
+            fill="none" stroke="url(#gold-bright)" stroke-width="19" stroke-linecap="round"/>
+      <path d="M -140 -128 C -106 -112, -104 -46, -124 0 C -142 46, -138 112, -108 128"
+            fill="none" stroke="#FFFBEB" stroke-width="4" stroke-linecap="round" stroke-opacity="0.62"/>
+      <!-- Flared quillon finials -->
+      <circle cx="-142" cy="-129" r="14" fill="url(#gold-bright)"/>
+      <circle cx="-145" cy="-132" r="4.5" fill="#FEF3C7" fill-opacity="0.9"/>
+      <circle cx="-106" cy="129" r="14" fill="url(#gold-bright)"/>
+      <circle cx="-109" cy="126" r="4" fill="#FEF3C7" fill-opacity="0.8"/>
+
+      <!-- Blade collar / ricasso ring (behind cup rim) -->
+      <rect x="-126" y="-27" width="18" height="54" rx="6" fill="url(#gold-bright)"/>
+
+      <!-- Crescent cup-hilt shell cleanly wrapping the base -->
+      <path d="M -134 -82 C -70 -64, -50 -32, -50 0 C -50 32, -70 64, -134 82 C -114 48, -108 24, -108 0 C -108 -24, -114 -48, -134 -82 Z"
+            fill="url(#gold-cup)"/>
+      <path d="M -126 -64 C -82 -48, -68 -24, -68 0 C -68 24, -82 48, -126 64 C -114 38, -110 18, -110 0 C -110 -18, -114 -38, -126 -64 Z"
+            fill="url(#gold-cup-inner)"/>
+      <!-- Cup rim highlight -->
+      <path d="M -132 -80 C -72 -62, -52 -30, -52 0 C -52 30, -72 62, -132 80"
+            fill="none" stroke="#FEF3C7" stroke-width="3" stroke-opacity="0.78"/>
+
+      <!-- Tip 4-point star glint (positioned cleanly in open obsidian-cyan space) -->
+      <g transform="translate(380 0)" filter="url(#tip-glow)">
+        <path d="M 0 -38 L 7 -7 L 38 0 L 7 7 L 0 38 L -7 7 L -38 0 L -7 -7 Z" fill="#FFFFFF"/>
+        <circle cx="0" cy="0" r="10" fill="#E0F2FE"/>
+      </g>
+    </g>
+
+    <!-- Subtle top glass sheen inside squircle -->
+    <path d="M 88 278 C 88 173, 173 88, 278 88 L 746 88 C 851 88, 936 173, 936 278 L 936 330 C 710 245, 314 265, 88 380 Z"
+          fill="#FFFFFF" fill-opacity="0.032"/>
+  </g>
+
+  <!-- Crisp outer bevel rim -->
+  <rect x="89.5" y="89.5" width="845" height="845" rx="188.5" ry="188.5"
+        fill="none" stroke="url(#rim-grad)" stroke-width="3"/>
+</svg>
